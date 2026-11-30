@@ -15,6 +15,12 @@ const SCRIPT: &str = include_str!("../tests/webview.js");
 const SNAPSHOT: &str = include_str!("../tests/fixtures/snapshot.json");
 const ERRORS: &str = include_str!("../tests/fixtures/errors.json");
 
+pub(super) fn native_scenario() -> bool {
+    std::env::args_os()
+        .nth(3)
+        .is_some_and(|scenario| matches!(scenario.to_str(), Some("nativeImport" | "nativeReopen")))
+}
+
 #[derive(Default)]
 struct Reports {
     main: bool,

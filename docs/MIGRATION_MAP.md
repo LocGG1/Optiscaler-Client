@@ -20,4 +20,6 @@ Para planejar uma entrega, localize o ID no [roteiro](ROADMAP.md#entregas-após-
 
 A primeira entrega exercita a abertura em leitura para F01 e a janela de busca para F08. Seu DTO mantém a coleção integral na ordem do arquivo. A vista aplica `DisplayOrder` com desempate estável e busca por nome. Veja os [critérios executados e pendentes](PROJECT_STATE.md#entrega-1--biblioteca-em-leitura).
 
-A execução da matriz de M3 aguarda a aceitação das seis entregas de M2. A evidência disponível para I01–I10 e LIB-01–LIB-06 vem da referência C# no Windows x64. [Pré-requisitos de M3](PROJECT_STATE.md#pré-requisitos-de-m3) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md)
+A segunda entrega cobre importação e reabertura de perfil (F01), conversão de perfis, padrão e INI (F05) e edição e cancelamento sob filtro (F08). LIB-01, LIB-04 e LIB-05 foram exercitados na WebView2. A execução nativa Linux e as integrações com cofres em contas descartáveis seguem pendentes. [Checkpoint e critérios](PROJECT_STATE.md#entrega-2--importar-o-perfil-e-editar-a-biblioteca) · [ADR 0008](decisions/0008-native-profile-import.md)
+
+A execução da matriz de M3 aguarda a aceitação das seis entregas de M2. A referência C# no Windows x64 cobre I01–I10 e LIB-01–LIB-06. [Pré-requisitos de M3](PROJECT_STATE.md#pré-requisitos-de-m3) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md)

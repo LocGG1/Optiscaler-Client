@@ -6,7 +6,7 @@
 | Infraestrutura de desenvolvimento | Concluída | Instruções, perfis, skills e documentos versionáveis, onboarding do Serena e carga da base RustSec. Evidências registradas em [PROJECT_STATE.md](PROJECT_STATE.md). |
 | Referência funcional do legado | F01–F09 caracterizados estaticamente. Build Release, ciclo da janela e 16 cenários críticos com fixtures verificados no Windows x64. [Auditoria](legacy-audit/README.md) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md) | Fluxos críticos executados em plataformas representativas, com fixtures de dados antigos, falhas e diferenças por plataforma registradas. |
 | Arquitetura Rust + Tauri 2 + React + TypeScript | Definida para F01–F09 | Fronteiras, dependências, protocolo de recuperação, compatibilidade e sequência de entregas registrados. [Arquitetura](ARCHITECTURE.md) · [Decisões](decisions/README.md) |
-| Implementação e transição | Primeira entrega implementada com autorização específica | Cada entrega abaixo passa pelos critérios dos IDs envolvidos, pela janela e nas plataformas afetadas. A distribuição exige o gate de release. [Estado e evidências](PROJECT_STATE.md#entrega-1--biblioteca-em-leitura) · [Matriz de qualidade](TESTING.md) |
+| Implementação e transição | M1 concluído. M2 em andamento com a importação e edição da biblioteca implementadas. | Cada entrega abaixo passa pelos critérios dos IDs envolvidos, pela janela e nas plataformas afetadas. A distribuição exige o gate de release. [Estado e evidências](PROJECT_STATE.md#entrega-2--importar-o-perfil-e-editar-a-biblioteca) · [Matriz de qualidade](TESTING.md) |
 
 ## Entregas após autorização
 

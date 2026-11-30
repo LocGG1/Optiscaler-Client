@@ -16,11 +16,11 @@ const root = await fs.mkdtemp(path.join(os.tmpdir(), "optiscaler-webview-"));
 const fixture = await fs.readFile(new URL("../src-tauri/tests/fixtures/games.json", import.meta.url));
 const hash = (bytes) => createHash("sha256").update(bytes).digest("hex");
 
-async function launch(source, scenario) {
+async function launch(source, scenario, extraArgs = []) {
   const profile = await fs.mkdtemp(path.join(root, "webview-"));
   const started = performance.now();
   try {
-    await exec(executable, [source, profile, scenario], { timeout: 30000 });
+    await exec(executable, [source, profile, scenario, ...extraArgs], { timeout: 30000 });
     console.log(scenario, ((performance.now() - started) / 1000).toFixed(3) + " s");
   } catch (error) {
     throw new Error(scenario + " failed (exit " + (error.code ?? error.signal) + ")\n" + error.stderr,
@@ -81,6 +81,44 @@ try {
 
   await launch(path.join(copy, "absent", "games.json"), "notFound");
   assert.deepEqual(await fs.readdir(copy), ["games.json"]);
+
+  const historical = path.join(root, "historical-profile");
+  const native = path.join(root, "native-profile");
+  const game = path.join(root, "installed-game");
+  const executable = path.join(game, "Smoke added.exe");
+  await fs.mkdir(path.join(historical, "Profiles", "custom"), { recursive: true });
+  await fs.mkdir(game);
+  const historicalFile = path.join(historical, "games.json");
+  const records = JSON.parse(fixture);
+  records[0].IsFavorite = true;
+  records[0].CoverImageUrl = "chosen.png";
+  const files = new Map([
+    ["games.json", Buffer.from(JSON.stringify(records))],
+    ["config.json", Buffer.from(JSON.stringify({
+      Language: "pt-BR", ShowOnlyFavorites: true, DefaultProfileName: "Smoke preset",
+      Network: { ProxyHost: "https://fixture-user:fixture-pass@example.invalid", ProxyRequiresAuth: true },
+    }))],
+    ["Profiles/custom/Smoke.json", Buffer.from('{"Name":"Smoke preset","IniSettings":{"Extra":{"Key":"auto"}}}')],
+    ["chosen.png", Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jR9sAAAAASUVORK5CYII=", "base64")],
+  ]);
+  for (const [name, content] of files) await fs.writeFile(path.join(historical, name), content);
+  await fs.writeFile(path.join(game, "sentinel.txt"), "untouched");
+  await fs.writeFile(executable, "inert fixture");
+  await launch(historicalFile, "nativeImport", [native, executable]);
+  const library = path.join(native, "library.json");
+  const persisted = await fs.readFile(library);
+  await launch(historicalFile, "nativeReopen", [native, executable]);
+  assert.equal(hash(await fs.readFile(library)), hash(persisted));
+  for (const [name, content] of files) assert.equal(hash(await fs.readFile(path.join(historical, name))), hash(content));
+  const media = JSON.parse(await fs.readFile(path.join(native, "media.json"), "utf8"));
+  const chosen = media.entries.find(({ state }) => state === "copiedUserMedia");
+  assert.equal(hash(await fs.readFile(path.join(native, chosen.location))), hash(files.get("chosen.png")));
+  for (const name of await fs.readdir(native)) {
+    assert.ok(!(await fs.readFile(path.join(native, name))).includes("fixture-pass"));
+  }
+  assert.deepEqual((await fs.readdir(game)).sort(), ["Smoke added.exe", "sentinel.txt"]);
+  assert.equal(await fs.readFile(path.join(game, "sentinel.txt"), "utf8"), "untouched");
+  assert.equal(await fs.readFile(executable, "utf8"), "inert fixture");
 } finally {
   await fs.rm(root, { recursive: true, force: true, maxRetries: 8, retryDelay: 250 });
 }

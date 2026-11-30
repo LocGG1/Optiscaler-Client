@@ -1,11 +1,11 @@
 # Plano de desenvolvimento — OptiScaler Client
 
-> **Etapa atual — M1, validação multiplataforma.**
+> **M2 em andamento — importação de perfil e edição da biblioteca.**
 >
-> A validação Linux x64 do M1 passou também no commit `1edca5e`. No Windows, a leitura de controle do Node interrompeu a suíte antes da verificação de acesso negado por IPC. O cenário passou localmente com a verificação direta pelo cliente e aguarda confirmação no CI. Cada comando `Execute Mx` autoriza somente o marco indicado. [Estado e evidências](docs/PROJECT_STATE.md#windows-no-ci) · [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718)
+> M1 foi concluído no commit `693a670`. A entrega corrente de M2 foi retomada com `Continue M2`. [Checkpoint da entrega](docs/PROJECT_STATE.md#entrega-2--importar-o-perfil-e-editar-a-biblioteca) · [Aceite do M1](docs/PROJECT_STATE.md#aceite-do-m1)
 
-## M1 — Primeira implementação em Rust 🟡
-Criar a base do novo aplicativo em Rust, Tauri 2, React e TypeScript e carregar a biblioteca de jogos sem modificar seus dados. **Validação Linux concluída. Revalidação do smoke Windows no CI pendente.**
+## M1 — Primeira implementação em Rust ✅
+Criar a base do novo aplicativo em Rust, Tauri 2, React e TypeScript e carregar a biblioteca de jogos sem modificar seus dados. **Concluído e validado em Windows e Linux x64.**
 
 <details>
 <summary>Visualizar prompt completo</summary>
@@ -14,11 +14,14 @@ Criar a base do novo aplicativo em Rust, Tauri 2, React e TypeScript e carregar 
 
 Consulte `AGENTS.md`, `docs/PROJECT_STATE.md`, `docs/ROADMAP.md` e as decisões arquiteturais pertinentes. A primeira entrega (F01/F08) já foi implementada; não a refaça. Preserve a estrutura Rust/Tauri/React/TypeScript, a leitura de uma cópia de `games.json`, os IDs, a ordem dos dados, os filtros de exibição e a integridade do arquivo. Respeite o contrato IPC e a recusa de comandos por janelas sem permissão. Reutilize as fixtures e os testes existentes. O relatório anterior registra 10 testes Rust, 5 testes frontend, 8 cenários WebView2 e cobertura de 98,80% do leitor. Consulte o estado atual para conferir essas evidências e sua validade, sem repetir verificações que continuam válidas.
 
-Na retomada autorizada, execute as pendências e corrija regressões comprovadas. Acompanhe o Desktop CI em `migration-rust` e registre o SHA e os resultados do build nativo Linux, dos cenários WebKitGTK, dos testes Unix e da mutação das flags de abertura. Preserve o C#/Avalonia e use dados descartáveis. O início de M2 depende da evidência Linux e de autorização específica. Aplique as regras comuns ao final deste arquivo. [Critério de aceite](docs/TESTING.md#ci-desktop)
+Na retomada autorizada, corrija regressões comprovadas. Acompanhe o Desktop CI em `migration-rust` e registre o SHA e os resultados dos builds nativos, dos cenários WebView2 e WebKitGTK, dos testes Unix e da mutação das flags de abertura. Preserve o C#/Avalonia e use dados descartáveis. O início de M2 depende de autorização específica. Aplique as regras comuns ao final deste arquivo. [Critério de aceite](docs/TESTING.md#ci-desktop)
 
 </details>
 
-## M2 — Migração das funcionalidades restantes ⛔
+## M2 — Migração das funcionalidades restantes 🟡
+
+**Importação e edição implementadas. Aceite por plataforma em andamento.**
+
 Migrar o restante do cliente C# para Rust: gerenciamento da biblioteca, descoberta de jogos e hardware, componentes, downloads, configurações, instalação, backups, recuperação e demais recursos do roteiro. Corrigir os bugs confirmados, sem perder funcionalidades corretas.
 
 <details>
@@ -172,7 +175,7 @@ A numeração do PLANO não substitui a numeração do ROADMAP. O `ROADMAP.md` e
 
 ### Referências técnicas e critérios de avanço
 
-- **M1 e entrada de M2.** O leitor de cópias de `games.json` (F01/F08) passou no build nativo, na suíte WebKitGTK, nas fixtures Unix de link simbólico e FIFO e na mutação das flags de abertura em Ubuntu x64. Confirme o smoke Windows no CI com a correção local e aguarde autorização específica para **Importar o perfil e editar a biblioteca (F01, F05, F08)**. A entrega usa o contrato de perfil nativo com escritor único, importação por cópia e cofre do SO. [Roteiro](docs/ROADMAP.md#entregas-após-autorização) · [Estado e evidências](docs/PROJECT_STATE.md#entrega-1--biblioteca-em-leitura) · [ADR 0006](docs/decisions/0006-data-compatibility.md#perfil-nativo-e-importação) · [ADR 0007](docs/decisions/0007-read-only-library.md)
+- **Entrega corrente de M2.** **Importar o perfil e editar a biblioteca (F01, F05, F08)** continua em aceite. As evidências locais de Windows x64 foram reaproveitadas após conferir a correspondência dos arquivos. Execute a matriz Desktop CI no commit de M2 e conclua as provas nativas de seletores, cofres, durabilidade e Flatpak antes de iniciar a descoberta de jogos. [Checkpoint](docs/PROJECT_STATE.md#entrega-2--importar-o-perfil-e-editar-a-biblioteca) · [Roteiro](docs/ROADMAP.md#entregas-após-autorização) · [ADR 0008](docs/decisions/0008-native-profile-import.md)
 - **Aceitação por entrega.** Confira os critérios por plataforma e pelos IDs F01–F09. Ao ampliar o IPC, compare handlers, manifesto e grants e teste a resposta autorizada e a recusa real em uma WebView sem permissão. Use LIB-01–LIB-06 e I01–I10 nas entregas correspondentes. M3 consolida a paridade e M4 trata a validação nativa acumulada, mantendo abertas as pendências obrigatórias até obter evidência. [Mapa de migração](docs/MIGRATION_MAP.md) · [ADR 0003](docs/decisions/0003-critical-legacy-parity.md) · [ADR 0004](docs/decisions/0004-desktop-boundaries.md#dependências-diretas-por-necessidade) · [ADR 0005](docs/decisions/0005-install-recovery.md#critérios-de-saída)
 - **Distribuição.** A última entrega técnica segue os critérios de experiência e empacotamento do roteiro e depende da aceitação dos fluxos anteriores nos alvos pertinentes. O gate de nível 4 detalhado em M8 é obrigatório para distribuição e cobre os alvos publicados, incluindo Linux ARM64 e as permissões próprias do bundle Flatpak e da receita Flathub. A eventual troca de distribuição exige decisão específica com evidência de paridade. Para a revisão de licença, o projeto identifica o cliente como GPL-3.0-or-later. [Roteiro](docs/ROADMAP.md#entregas-após-autorização) · [Matriz de qualidade](docs/TESTING.md#seleção-do-nível) · [Aviso de licença](README.md) · [Licença](LICENSE)
 

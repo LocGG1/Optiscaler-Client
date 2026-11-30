@@ -74,7 +74,7 @@ pub struct LibrarySnapshot {
     pub warnings: Vec<LibraryWarning>,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Game {
     pub id: String,
@@ -94,7 +94,7 @@ pub struct Game {
     pub historical_optiscaler_installed: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Platform {
     Steam,
@@ -157,24 +157,13 @@ fn load_snapshot(reader: impl Read) -> Result<LibrarySnapshot, LibraryError> {
     let records = records.0?;
 
     let mut games = Vec::with_capacity(records.len());
-    let mut warnings = Vec::new();
-    let mut seen = HashSet::new();
-
-    for (record_index, raw) in records.into_iter().enumerate() {
+    for raw in records {
         let record: HistoricalGame =
             historical::decode_object(raw).map_err(|_| ErrorCode::InvalidRecord)?;
         let platform = record.platform();
-        if platform == Platform::Unknown {
-            warnings.push(LibraryWarning::UnknownPlatform { record_index });
-        }
-        let namespace = (platform == Platform::Unknown).then_some(record.legacy_platform());
-        if record.app_id.trim().is_empty() {
-            warnings.push(LibraryWarning::MissingId { record_index });
-        } else if !seen.insert((platform, namespace, record.app_id.clone())) {
-            warnings.push(LibraryWarning::DuplicateId { record_index });
-        }
         games.push(record.into_game(platform));
     }
+    let warnings = warnings(&games);
 
     Ok(LibrarySnapshot {
         revision: Sha256::digest(&bytes)
@@ -184,6 +173,23 @@ fn load_snapshot(reader: impl Read) -> Result<LibrarySnapshot, LibraryError> {
         games,
         warnings,
     })
+}
+
+pub(crate) fn warnings<'a>(games: impl IntoIterator<Item = &'a Game>) -> Vec<LibraryWarning> {
+    let mut warnings = Vec::new();
+    let mut seen = HashSet::new();
+    for (record_index, game) in games.into_iter().enumerate() {
+        if game.platform == Platform::Unknown {
+            warnings.push(LibraryWarning::UnknownPlatform { record_index });
+        }
+        let namespace = (game.platform == Platform::Unknown).then_some(game.legacy_platform);
+        if game.id.trim().is_empty() {
+            warnings.push(LibraryWarning::MissingId { record_index });
+        } else if !seen.insert((game.platform, namespace, &game.id)) {
+            warnings.push(LibraryWarning::DuplicateId { record_index });
+        }
+    }
+    warnings
 }
 
 #[derive(Deserialize)]

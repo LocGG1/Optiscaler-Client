@@ -11,3 +11,4 @@ Registre decisões com efeito durável sobre comportamento, compatibilidade, seg
 | [0005 — Instalação transacional e recuperação por jogo](0005-install-recovery.md) | Definido para F04 e para as escritas de F05/F07 |
 | [0006 — Perfil existente, biblioteca e credenciais](0006-data-compatibility.md) | Aceito para o desenho |
 | [0007 — Primeira entrega da biblioteca em leitura](0007-read-only-library.md) | Implementado no recorte F01/F08 |
+| [0008 — Importação e biblioteca no perfil nativo](0008-native-profile-import.md) | Implementado no recorte F01/F05/F08, com aceite por plataforma no checkpoint |

@@ -43,7 +43,7 @@ pub(crate) fn open_regular(path: &Path) -> Result<File, LibraryError> {
     Ok(file)
 }
 
-fn ensure_regular(metadata: &Metadata) -> Result<(), LibraryError> {
+pub(crate) fn ensure_regular(metadata: &Metadata) -> Result<(), LibraryError> {
     if !metadata.is_file() {
         return Err(ErrorCode::InvalidSource.into());
     }
@@ -149,10 +149,6 @@ impl HistoricalGame {
         }
     }
 
-    pub fn legacy_platform(&self) -> i32 {
-        self.platform
-    }
-
     pub fn into_game(self, platform: Platform) -> Game {
         Game {
             id: self.app_id,
@@ -180,14 +176,23 @@ impl HistoricalGame {
     rename_all(serialize = "camelCase", deserialize = "PascalCase")
 )]
 pub struct FrameGenerationSettings {
+    #[serde(alias = "route")]
     route: i32,
+    #[serde(alias = "output")]
     output: i32,
+    #[serde(alias = "multiFrameMode")]
     multi_frame_mode: i32,
+    #[serde(alias = "advancedMode")]
     advanced_mode: bool,
+    #[serde(alias = "dynamicTargetFps")]
     dynamic_target_fps: Option<f64>,
+    #[serde(alias = "appliedAtUtc")]
     applied_at_utc: Option<String>,
+    #[serde(alias = "nvngxReplacement")]
     nvngx_replacement: i32,
+    #[serde(alias = "dlssEnablerVersion")]
     dlss_enabler_version: Option<String>,
+    #[serde(alias = "streamlineVersion")]
     streamline_version: Option<String>,
 }
 
@@ -197,8 +202,11 @@ pub struct FrameGenerationSettings {
     rename_all(serialize = "camelCase", deserialize = "PascalCase")
 )]
 pub struct UpscalingQualitySettings {
+    #[serde(alias = "preset")]
     preset: i32,
+    #[serde(alias = "customRatio")]
     custom_ratio: f64,
+    #[serde(alias = "appliedAtUtc")]
     applied_at_utc: Option<String>,
 }
 
@@ -218,6 +226,8 @@ impl Default for UpscalingQualitySettings {
     rename_all(serialize = "camelCase", deserialize = "PascalCase")
 )]
 pub struct OutputUpscalerSettings {
+    #[serde(alias = "backend")]
     backend: i32,
+    #[serde(alias = "appliedAtUtc")]
     applied_at_utc: Option<String>,
 }

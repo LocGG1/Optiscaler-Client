@@ -74,9 +74,12 @@ function ordinalCase(value: string) {
   }).join("");
 }
 
-export function visibleGames(games: readonly Game[], search: string) {
+export function visibleGames<T extends Game>(
+  games: readonly T[], search: string, { favoritesOnly = false, showHidden = false } = {},
+) {
   const query = /^\p{White_Space}*$/u.test(search) ? "" : ordinalCase(search);
   return games.map((game, index) => ({ game, index }))
-    .filter(({ game }) => !game.isHidden && (!query || ordinalCase(game.name).includes(query)))
+    .filter(({ game }) => (showHidden || !game.isHidden) && (!favoritesOnly || game.isFavorite)
+      && (!query || ordinalCase(game.name).includes(query)))
     .sort((a, b) => a.game.displayOrder - b.game.displayOrder || a.index - b.index);
 }

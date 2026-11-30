@@ -6,7 +6,8 @@ Atualizado em **30/11/2026**. Referência do legado nesta etapa `f24058f`, branc
 
 - **Primeira entrega F01/F08 implementada.** A árvore `desktop/` contém o cliente Rust + Tauri 2 + React + TypeScript para leitura de cópia da biblioteca. O contrato, os limites e as dependências exatas estão no [ADR 0007](decisions/0007-read-only-library.md). [Evidências e pendências](#entrega-1--biblioteca-em-leitura) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
-- O Desktop CI aprovou a validação nativa Linux x64 da primeira entrega. A confirmação hospedada da correção do smoke WebView2 está pendente.
+- **M1 concluído.** O Desktop CI aprovou Windows e Linux x64 no commit `693a670`. [Aceite do M1](#aceite-do-m1)
+- **M2 em andamento.** A entrega **Importar o perfil e editar a biblioteca (F01, F05, F08)** está implementada. O aceite multiplataforma e a prova com cofres reais aguardam ambiente. [Checkpoint da entrega](#entrega-2--importar-o-perfil-e-editar-a-biblioteca)
 - A infraestrutura local agora aplica quatro níveis de validação por risco. O hook Gitleaks está ativo na configuração Git deste checkout. [Procedimentos de validação](TESTING.md) · [Decisão 0002](decisions/0002-local-quality-gates.md)
 - O cliente de referência continua em C# com Avalonia e alvo `net10.0`. O código do legado foi preservado.
 - A compilação Release e a abertura e o fechamento do cliente estão verificados no Windows x64. Os pontos críticos de instalação, recuperação e biblioteca têm 16 cenários experimentais reproduzíveis no Windows. [Referência Windows do legado](#referência-windows-do-legado) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md)
@@ -67,7 +68,46 @@ A falha foi reproduzida localmente com a mesma precedência no `PATH`. O commit 
 
 O ajuste local mantém a aplicação e a restauração da ACL e exige `accessDenied` na resposta do próprio cliente via IPC. A abertura de arquivos usada pelo Node no Windows inclui a flag de backup. A documentação do Win32 descreve como ela pode alterar a checagem para processos com privilégios de backup. A execução hospedada registrou o resultado da leitura, sem identificar os privilégios do processo. [libuv no Node 24.22.3](https://github.com/nodejs/node/blob/v24.22.3/deps/uv/src/win/fs.c) · [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
 
-O gate local de nível 2 passou com ESLint, cinco testes Node e oito aberturas WebView2 no Git Bash. Um controle negativo com uma fixture legível confirmou que o cliente falha no cenário `accessDenied` se o IPC não retornar o envelope esperado. A confirmação hospedada aguarda autorização para o novo commit.
+O gate local de nível 2 passou com ESLint, cinco testes Node e oito aberturas WebView2 no Git Bash. Um controle negativo com uma fixture legível confirmou que o cliente falha no cenário `accessDenied` se o IPC não retornar o envelope esperado.
+
+### Aceite do M1
+
+Em 30/11/2026, o Desktop CI concluiu com sucesso a matriz do commit `693a6700aa474f65cee358e07111240a48b8b715` em `migration-rust`. A suíte usou cópias sintéticas da biblioteca e verificou em ambas as plataformas o DTO, a ordem e os IDs, a busca e a limpeza do filtro, a reabertura, a recusa de IPC na janela sem permissão, a recusa de leitura, a navegação externa bloqueada e os hashes preservados. [Execução #46480429474](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46480429474) · [Critérios da primeira entrega](ROADMAP.md#entregas-após-autorização)
+
+| Ambiente | Evidência |
+| --- | --- |
+| Windows Server 2025 x64 | O job passou em 6 min 17 s com build nativo, 10 testes Rust e oito cenários WebView2. O cenário `accessDenied` aplicou a ACL real, verificou o erro via IPC e conferiu o hash após restaurar a permissão. [Job Windows](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46480429474/job/142065947513) |
+| Ubuntu 24.04 x64 | O job passou em 4 min 45 s com build nativo, 12 testes Rust e oito cenários WebKitGTK 2.52.6. As fixtures de link simbólico e FIFO e a conferência das flags no descritor passaram. Cargo Mutants detectou a troca do operador em 6 s. A cobertura do leitor foi de 100% das linhas e funções e 95,63% das regiões. Os gates estáticos e de dependências passaram. [Job Ubuntu](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46480429474/job/142065946894) |
+
+## Entrega 2 — Importar o perfil e editar a biblioteca
+
+Em 30/11/2026, `Continue M2` retomou o diff sobre `693a670` e preservou a implementação existente em `desktop/`. O gate aplicável é o nível 3. Os cenários locais usam Windows x64, Rust MSVC 1.100.1, Node 26.13.1, WebView2 158.0.4370.45 e perfis e dados sintéticos. [ADR 0008](decisions/0008-native-profile-import.md) · [Critérios da entrega](ROADMAP.md#entregas-após-autorização)
+
+| Critério | Evidência |
+| --- | --- |
+| F01/F05 — origem, contagens e referências | Conversão de biblioteca, configurações, padrão, overrides e INI. Cópia de mídia com comparação de bytes, registros de backups e cache e confirmação dos hashes da origem. Recusa de JSON truncado e versão futura. A troca de uma origem inválida por uma cópia válida funciona antes de preparar entradas no cofre. |
+| F01 — persistência e falhas | Segundo processo recebe perfil ocupado. Falhas injetadas de espaço e permissão preservam a origem e permitem repetir. Saída do subprocesso imediatamente antes do movimento exige repetir. Após o movimento, a reabertura encontra o perfil e a importação repetida é recusada. O estado do cofre foi exercitado com adaptador de teste, incluindo interrupção após escrita e releitura divergente. |
+| F08 — LIB-01, LIB-04 e LIB-05 | Favoritar sob busca e favoritos, adicionar pelo executável fora da busca, cancelar e confirmar remoção sob filtro, conferir coleção integral e reabrir sem o filtro ativo. Verificados conflito de revisão, preferências importadas, preservação do diretório do jogo e resposta para a janela autorizada e a janela sem grant. O smoke fornece o executável sintético no retorno do seletor. |
+| Legado | `git diff --exit-code f24058f -- '*.cs' '*.axaml' '*.csproj' Languages assets packaging` passou. |
+
+| Verificação local | Resultado e evidência em `artifacts/m2-profile/` |
+| --- | --- |
+| ESLint, Node Test Runner, TypeScript e Vite | Lint em 1,03 s, sete testes em 0,39 s e build com typecheck em 3,10 s. Logs `npm-lint-final.log`, `npm-test-final.log` e `npm-build.log`. |
+| `cargo build --locked --offline --features webview-smoke` e `npm.cmd run test:webview` | Build incremental em 0,64 s e dez aberturas WebView2 em 11,91 s. Logs `smoke-build-final.log` e `webview-final.log`. |
+| Rustfmt, Clippy e Nextest | Formatação em 0,20 s, Clippy nos dois conjuntos de features em 2,96 s e 26 testes em 7,26 s, incluindo build. Logs `fmt-check.log`, `clippy.log`, `clippy-smoke.log` e `nextest-final.log`. |
+| LLVM-COV e Cargo Mutants | 84,53% das linhas e 78,00% das regiões instrumentadas no núcleo Rust, em 7,40 s. O recorte de mutação selecionou 18 casos, detectou 14 em 109,21 s e detectou os quatro restantes em 32,99 s após incluir asserções de releitura e estado do cofre. Logs `coverage.log`, `mutation.log` e `mutation-recheck.log`. |
+| Auditoria de dependências | `npm audit` passou em 0,80 s. Cargo Audit e Cargo Deny passaram em 0,79 s e 2,15 s com a base RustSec local. Cargo Deny verificou licenças, origens, advisories e restrições para Windows x64 e Linux x64/ARM64. Os avisos sobre crates inativos e duplicações transitivas constam em `cargo-audit-final.log` e `cargo-deny-final.log`. |
+| Revisão independente, Semgrep, jscpd e hook | A revisão verificou a publicação, as credenciais, o seletor, o IPC e a preservação de dados. Semgrep passou em 8,60 s com duas regras, nove arquivos e zero achados. jscpd encontrou zero clones novos em 31 arquivos, em 1,18 s. Gate e Gitleaks passaram com índice e objetos isolados. Logs `semgrep-final.log`, `duplication-final.log`, `level3.log` e `pre-commit.log`. |
+
+Os logs completos ficam em `artifacts/m2-profile/`. Na retomada, a comparação com o índice isolado do gate anterior confirmou que os 27 arquivos alterados em `desktop/` correspondem à versão validada. A consulta à API do GitHub Actions confirmou `693a670` (M1) como a última execução do Desktop CI em `migration-rust`. [Execução do M1](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46480429474)
+
+| Validação pendente | Condição de aceite |
+| --- | --- |
+| Desktop CI em Windows e Ubuntu x64 | Publicar o commit de M2 autorizado no fork e registrar SHA, matriz e logs. Conferir Nextest, WebKitGTK e WebView2, incluindo importação, edição sob filtro, reabertura, hashes e recusa de IPC. |
+| Seletores reais e cofres do SO | Em sessões gráficas descartáveis de Windows e Linux, cancelar e confirmar a escolha da pasta de origem e de um executável inerte. Com credenciais fictícias, confirmar escrita e releitura no Credential Manager e Secret Service, estado pendente quando o cofre está indisponível e ausência de segredos no perfil nativo e nos logs. |
+| Linux nativo, Flatpak e durabilidade | Executar o fluxo no sistema de arquivos de destino e no sandbox Flatpak do novo cliente, verificando os caminhos concedidos pelo seletor. Reabrir após interrupção nos pontos de publicação e conferir os hashes da origem e o estado do destino. As falhas injetadas já exercitam a recuperação do processo. |
+
+O Desktop CI usa Xvfb e D-Bus no Ubuntu. O smoke importa pela origem padrão e injeta o caminho do executável. O host local segue sem WSL. As receitas Flatpak existentes empacotam o cliente C#/Avalonia. [Workflow](../.github/workflows/desktop-ci.yml) · [Pendências](KNOWN_ISSUES.md)
 
 ## Navegação
 
@@ -167,17 +207,17 @@ Em 30/11/2026, o gate de nível 3 caracterizou 16 cenários na DLL Release de re
 
 | Marco | Estado |
 | --- | --- |
-| M1 | 🟡 Validação Linux x64 concluída no GitHub Actions. O smoke WebView2 aguarda confirmação hospedada com a correção. |
-| M2 | ⛔ **Importar o perfil e editar a biblioteca (F01, F05, F08)** aguarda o fechamento da matriz e autorização específica. |
+| M1 | ✅ Concluído. Matriz Windows e Linux x64 aprovada no GitHub Actions. |
+| M2 | 🟡 **Importar o perfil e editar a biblioteca (F01, F05, F08)** implementada. Retomar as verificações pendentes da entrega corrente quando o ambiente estiver disponível. |
 | M3 | ⛔ Aguarda a aceitação das entregas técnicas de M2. |
 | M4, M5, M6, M7, M8 | ⚪ Pendentes. |
 
 Em 30/11/2026, `Execute M2` verificou o pré-requisito da segunda entrega. No Windows x64, `cargo nextest run --locked --offline --manifest-path src-tauri/Cargo.toml --features webview-smoke` passou com 10 testes em 3,97 s. O build de teste levou 11,59 s. A primeira execução de `npm.cmd run test:webview` excedeu o timeout de 30 s na abertura inicial dentro do sandbox. A repetição na sessão gráfica com autorização pontual passou nas oito aberturas em 7,92 s, incluindo IPC autorizado, recusa em janela sem grant e preservação da cópia. O host apresentou apenas o alvo Rust Windows MSVC e `wsl.exe --list --quiet` confirmou que o WSL não está instalado.
 
-Após autorização para o novo commit, confirme os oito cenários WebView2, incluindo `accessDenied` via IPC, e o resultado da matriz. A execução de M2 depende de autorização para o marco. [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718) · [Roteiro](ROADMAP.md#entregas-após-autorização)
+A matriz de M1 encerrou o pré-requisito da importação. Após o aceite da entrega corrente, a próxima entrega no roteiro é **Descobrir jogos e reconciliar a biblioteca (F02, F08)** e depende de nova autorização. [Aceite do M1](#aceite-do-m1) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
 ### Pré-requisitos de M3
 
-Em 30/11/2026, `Execute M3` conferiu as entregas do roteiro e o IPC atual. O novo cliente expõe apenas `get_library`. As seis entregas de M2 seguem pendentes, começando pela importação e edição da biblioteca. `rustup target list --installed` mostrou apenas `x86_64-pc-windows-msvc` e `wsl.exe --list --quiet` confirmou que o WSL segue indisponível. A matriz F01–F09 e os 16 cenários de regressão no novo cliente aguardam as entregas de M2. [Mapa de paridade](MIGRATION_MAP.md) · [Roteiro](ROADMAP.md#entregas-após-autorização)
+O novo cliente expõe `get_library`, `get_profile`, `import_profile` e `change_library`. O aceite da importação e edição da biblioteca e as cinco entregas seguintes de M2 precedem M3. `rustup target list --installed` mostrou apenas `x86_64-pc-windows-msvc` e `wsl.exe --list --quiet` confirmou que o WSL segue indisponível. A matriz F01–F09 e os 16 cenários de regressão no novo cliente aguardam as entregas de M2. [Mapa de paridade](MIGRATION_MAP.md) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
 As lacunas da referência funcional incluem startup completo, ações de instalação pelas janelas, demais fontes de descoberta e comportamento Linux. Caracterizá-las com fixtures descartáveis no fluxo correspondente. As pendências de infraestrutura incluem um diagnóstico local do SonarQube for IDE no editor e a execução dos scripts em ambiente Linux. [Cenários de paridade](MIGRATION_MAP.md) · [Pendências conhecidas](KNOWN_ISSUES.md)

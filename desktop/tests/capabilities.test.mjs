@@ -5,11 +5,11 @@ import { test } from "node:test";
 const root = new URL("../src-tauri/", import.meta.url);
 const read = (name) => readFileSync(new URL(name, root), "utf8");
 
-test("registry, app manifest, IPC client and grants expose the same single local command", () => {
+test("registry, app manifest, IPC client and grants expose the same local commands", () => {
   const registry = read("src/commands.in").match(/^library_commands!\(([a-z_,\s]+)\);\s*$/);
   assert.ok(registry);
-  const commands = registry[1].split(",").map((value) => value.trim());
-  assert.deepEqual(commands, ["get_library"]);
+  const commands = registry[1].split(",").map((value) => value.trim()).filter(Boolean);
+  assert.deepEqual(commands, ["get_library", "get_profile", "import_profile", "change_library"]);
   const main = read("src/main.rs");
   assert.deepEqual([...main.matchAll(/\.invoke_handler\(/g)].length, 1);
   assert.match(main, /generate_handler!\[\$\(\$command\),\+\]/);
@@ -17,7 +17,8 @@ test("registry, app manifest, IPC client and grants expose the same single local
   const build = read("build.rs");
   assert.match(build, /AppManifest::new\(\)\.commands\(COMMANDS\)/);
   assert.match(build, /include!\("src\/commands\.in"\)/);
-  assert.match(read("../src/ipc.ts"), /invoke<LibrarySnapshot>\("get_library"\)/);
+  const client = [...read("../src/ipc.ts").matchAll(/invoke<[^>]+>\("([a-z_]+)"/g)];
+  assert.deepEqual(client.map((match) => match[1]), commands);
 
   const { app } = JSON.parse(read("tauri.conf.json"));
   assert.deepEqual(app.windows.map(({ label }) => label), ["main"]);

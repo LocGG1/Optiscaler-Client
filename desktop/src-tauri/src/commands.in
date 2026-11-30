@@ -1,1 +1,1 @@
-library_commands!(get_library);
+library_commands!(get_library, get_profile, import_profile, change_library);
