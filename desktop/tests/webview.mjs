@@ -30,14 +30,20 @@ async function launch(source, scenario) {
 
 async function deniedRead(source, test) {
   if (isWindows) {
-    const { stdout } = await exec("whoami.exe", ["/user", "/fo", "csv", "/nh"]);
+    const systemRoot = process.env.SystemRoot;
+    assert.ok(systemRoot, "missing Windows system directory");
+    // Git Bash can put a different whoami.exe before System32 on PATH.
+    const system32 = path.join(systemRoot, "System32");
+    const whoami = path.join(system32, "whoami.exe");
+    const icacls = path.join(system32, "icacls.exe");
+    const { stdout } = await exec(whoami, ["/user", "/fo", "csv", "/nh"]);
     const sid = stdout.match(/S-\d+(?:-\d+)+/)?.[0];
     assert.ok(sid, "missing Windows user SID");
-    await exec("icacls.exe", [source, "/deny", "*" + sid + ":(R)"]);
+    await exec(icacls, [source, "/deny", "*" + sid + ":(R)"]);
     try {
       await test();
     } finally {
-      await exec("icacls.exe", [source, "/remove:d", "*" + sid]);
+      await exec(icacls, [source, "/remove:d", "*" + sid]);
     }
   } else {
     await fs.chmod(source, 0o000);

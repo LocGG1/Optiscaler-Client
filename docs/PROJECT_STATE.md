@@ -6,7 +6,7 @@ Atualizado em **30/11/2026**. Referência do legado nesta etapa `f24058f`, branc
 
 - **Primeira entrega F01/F08 implementada.** A árvore `desktop/` contém o cliente Rust + Tauri 2 + React + TypeScript para leitura de cópia da biblioteca. O contrato, os limites e as dependências exatas estão no [ADR 0007](decisions/0007-read-only-library.md). [Evidências e pendências](#entrega-1--biblioteca-em-leitura) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
-- A auditoria Windows foi aprovada. O CI desktop está preparado para a primeira execução nativa em Windows e Linux x64.
+- O Desktop CI aprovou a validação nativa Linux x64 da primeira entrega. A confirmação hospedada da correção do smoke WebView2 está pendente.
 - A infraestrutura local agora aplica quatro níveis de validação por risco. O hook Gitleaks está ativo na configuração Git deste checkout. [Procedimentos de validação](TESTING.md) · [Decisão 0002](decisions/0002-local-quality-gates.md)
 - O cliente de referência continua em C# com Avalonia e alvo `net10.0`. O código do legado foi preservado.
 - A compilação Release e a abertura e o fechamento do cliente estão verificados no Windows x64. Os pontos críticos de instalação, recuperação e biblioteca têm 16 cenários experimentais reproduzíveis no Windows. [Referência Windows do legado](#referência-windows-do-legado) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md)
@@ -48,9 +48,20 @@ O binário Release local tem SHA-256 `9e2509cf520b82f5f49da986b130750860a1c7b889
 
 ### Linux
 
-O workflow Desktop CI está preparado para o primeiro push autorizado de `migration-rust` ao fork. A matriz compila e testa o binário com WebView2 e WebKitGTK. O job Linux inclui as fixtures Unix e verifica as flags do descritor por meio de uma mutação direcionada. O build e a suíte WebKitGTK seguem pendentes de execução no GitHub Actions. [Critério de aceite](TESTING.md#ci-desktop) · [Pendências conhecidas](KNOWN_ISSUES.md)
+Em 30/11/2026, o push autorizado de `53bc480a9297273221729eb745a995e7dc684ee7` criou `migration-rust` no fork `LocGG1/Optiscaler-Client`. A consulta remota confirmou `main` em `f24058f`. O job Ubuntu 24.04 x64 passou em 4 min 02 s com Rust 1.100.1, Node 24 e WebKitGTK 2.52.6. [Job Ubuntu](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035/job/142047291047) · [Critério de aceite](TESTING.md#ci-desktop)
 
-O gate local de nível 3 para o CI passou em Windows x64 com actionlint 1.7.12, rustfmt, Clippy nas duas combinações de features, Nextest com 10 testes, oito aberturas WebView2 e cinco testes Node, além de ESLint, verificação de tipos e build Vite. Semgrep reportou 0 achados em 6 arquivos e jscpd reportou 0 clones em 21 arquivos. A execução nativa do novo teste de descritor, LLVM-COV Linux e o resultado da mutação ficam vinculados ao primeiro run da matriz.
+| Verificação Linux | Resultado |
+| --- | --- |
+| Build nativo e Nextest | Passaram 12 testes, incluindo rejeição de link simbólico e FIFO e conferência de `O_NOFOLLOW` e `O_NONBLOCK` no descritor aberto. |
+| Smoke WebKitGTK | Passaram oito aberturas em cerca de 7 s. A suíte confirmou DTO, busca e foco, IPC autorizado e negado, bloqueio da navegação externa, recusa de leitura e preservação dos hashes das cópias. |
+| LLVM-COV e Cargo Mutants | 100% das linhas e funções e 95,63% das regiões no leitor instrumentado. Foi detectada a troca de `\|` por `&` nas flags de abertura. |
+| Gates estáticos e de dependências | ESLint, build Vite, cinco testes Node, formatação e Clippy passaram. Gitleaks, jscpd e Semgrep passaram sem achados. npm audit reportou 0 vulnerabilidades. Cargo Audit e Cargo Deny passaram, com o aviso de manutenção de `chrono` já registrado. |
+
+### Windows no CI
+
+O job Windows Server 2025 x64 passou no build e nos 10 testes Rust. As seis primeiras aberturas WebView2 passaram. O Git Bash encontrou o `whoami.exe` do ambiente POSIX antes do utilitário Windows e o comando falhou ao processar `/user`, antes do cenário de acesso negado. A execução da matriz terminou com falha nesse passo. [Job Windows](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035/job/142047290426)
+
+A falha foi reproduzida localmente com a mesma precedência no `PATH`. A correção resolve `whoami.exe` e `icacls.exe` em `System32` e mantém a negativa de leitura por ACL real. No Git Bash local com Node 26.13.1, o gate de nível 2 executou ESLint, cinco testes Node e os oito cenários WebView2 em 10,37 s, incluindo acesso negado e a restauração da ACL. O envio da correção e a confirmação com Node 24 no GitHub Actions aguardam autorização para o novo commit.
 
 ## Navegação
 
@@ -150,14 +161,14 @@ Em 30/11/2026, o gate de nível 3 caracterizou 16 cenários na DLL Release de re
 
 | Marco | Estado |
 | --- | --- |
-| M1 | 🟡 Biblioteca em leitura validada no Windows x64. CI preparado e primeira execução Linux pendente de push autorizado. |
-| M2 | ⛔ **Importar o perfil e editar a biblioteca (F01, F05, F08)** aguarda a evidência WebKitGTK do leitor. |
+| M1 | 🟡 Validação Linux x64 concluída no GitHub Actions. O smoke WebView2 aguarda confirmação hospedada com a correção. |
+| M2 | ⛔ **Importar o perfil e editar a biblioteca (F01, F05, F08)** aguarda o fechamento da matriz e autorização específica. |
 | M3 | ⛔ Aguarda a aceitação das entregas técnicas de M2. |
 | M4, M5, M6, M7, M8 | ⚪ Pendentes. |
 
 Em 30/11/2026, `Execute M2` verificou o pré-requisito da segunda entrega. No Windows x64, `cargo nextest run --locked --offline --manifest-path src-tauri/Cargo.toml --features webview-smoke` passou com 10 testes em 3,97 s. O build de teste levou 11,59 s. A primeira execução de `npm.cmd run test:webview` excedeu o timeout de 30 s na abertura inicial dentro do sandbox. A repetição na sessão gráfica com autorização pontual passou nas oito aberturas em 7,92 s, incluindo IPC autorizado, recusa em janela sem grant e preservação da cópia. O host apresentou apenas o alvo Rust Windows MSVC e `wsl.exe --list --quiet` confirmou que o WSL não está instalado.
 
-Após o push autorizado para `migration-rust`, acompanhe os dois jobs da matriz. Registre o SHA, o link da execução e os resultados exigidos para Linux. A execução de M2 depende da aceitação dessa evidência e de autorização para o marco. [Roteiro](ROADMAP.md#entregas-após-autorização) · [Critério de aceite](TESTING.md#ci-desktop)
+Após autorização para o commit corretivo, confirme os oito cenários WebView2 no job Windows e o resultado da matriz. A execução de M2 depende de autorização para o marco. [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
 ### Pré-requisitos de M3
 
