@@ -7,7 +7,7 @@ Atualizado em **30/11/2026**. Referência do legado nesta etapa `f24058f`, branc
 - **Primeira entrega F01/F08 implementada.** A árvore `desktop/` contém o cliente Rust + Tauri 2 + React + TypeScript para leitura de cópia da biblioteca. O contrato, os limites e as dependências exatas estão no [ADR 0007](decisions/0007-read-only-library.md). [Evidências e pendências](#entrega-1--biblioteca-em-leitura) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
 - **M1 concluído.** O Desktop CI aprovou Windows e Linux x64 no commit `693a670`. [Aceite do M1](#aceite-do-m1)
-- **M2 em andamento.** A entrega **Importar o perfil e editar a biblioteca (F01, F05, F08)** está implementada. O aceite multiplataforma e a prova com cofres reais aguardam ambiente. [Checkpoint da entrega](#entrega-2--importar-o-perfil-e-editar-a-biblioteca)
+- **M2 em andamento.** A entrega **Importar o perfil e editar a biblioteca (F01, F05, F08)** passou na matriz Windows e Ubuntu x64, incluindo os cofres reais. O aceite aguarda a execução dos seletores em sessões gráficas, Flatpak e as provas de durabilidade. [Checkpoint da entrega](#entrega-2--importar-o-perfil-e-editar-a-biblioteca)
 - A infraestrutura local agora aplica quatro níveis de validação por risco. O hook Gitleaks está ativo na configuração Git deste checkout. [Procedimentos de validação](TESTING.md) · [Decisão 0002](decisions/0002-local-quality-gates.md)
 - O cliente de referência continua em C# com Avalonia e alvo `net10.0`. O código do legado foi preservado.
 - A compilação Release e a abertura e o fechamento do cliente estão verificados no Windows x64. Os pontos críticos de instalação, recuperação e biblioteca têm 16 cenários experimentais reproduzíveis no Windows. [Referência Windows do legado](#referência-windows-do-legado) · [Resultados experimentais](legacy-audit/EXPERIMENTS.md)
@@ -99,15 +99,24 @@ Em 30/11/2026, `Continue M2` retomou o diff sobre `693a670` e preservou a implem
 | Auditoria de dependências | `npm audit` passou em 0,80 s. Cargo Audit e Cargo Deny passaram em 0,79 s e 2,15 s com a base RustSec local. Cargo Deny verificou licenças, origens, advisories e restrições para Windows x64 e Linux x64/ARM64. Os avisos sobre crates inativos e duplicações transitivas constam em `cargo-audit-final.log` e `cargo-deny-final.log`. |
 | Revisão independente, Semgrep, jscpd e hook | A revisão verificou a publicação, as credenciais, o seletor, o IPC e a preservação de dados. Semgrep passou em 8,60 s com duas regras, nove arquivos e zero achados. jscpd encontrou zero clones novos em 31 arquivos, em 1,18 s. Gate e Gitleaks passaram com índice e objetos isolados. Logs `semgrep-final.log`, `duplication-final.log`, `level3.log` e `pre-commit.log`. |
 
-Os logs completos ficam em `artifacts/m2-profile/`. Na retomada, a comparação com o índice isolado do gate anterior confirmou que os 27 arquivos alterados em `desktop/` correspondem à versão validada. A consulta à API do GitHub Actions confirmou `693a670` (M1) como a última execução do Desktop CI em `migration-rust`. [Execução do M1](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46480429474)
+Os logs completos ficam em `artifacts/m2-profile/`. A comparação com o índice isolado do gate anterior confirmou que os 27 arquivos alterados em `desktop/` incluídos em `c9ae1a7` correspondiam à versão validada. O hook Gitleaks passou no commit dos 34 arquivos. A confirmação remota após o primeiro push registrou `main` em `f24058f` e `migration-rust` em `c9ae1a7`.
 
-| Validação pendente | Condição de aceite |
+| Execução | Resultado |
 | --- | --- |
-| Desktop CI em Windows e Ubuntu x64 | Publicar o commit de M2 autorizado no fork e registrar SHA, matriz e logs. Conferir Nextest, WebKitGTK e WebView2, incluindo importação, edição sob filtro, reabertura, hashes e recusa de IPC. |
-| Seletores reais e cofres do SO | Em sessões gráficas descartáveis de Windows e Linux, cancelar e confirmar a escolha da pasta de origem e de um executável inerte. Com credenciais fictícias, confirmar escrita e releitura no Credential Manager e Secret Service, estado pendente quando o cofre está indisponível e ausência de segredos no perfil nativo e nos logs. |
-| Linux nativo, Flatpak e durabilidade | Executar o fluxo no sistema de arquivos de destino e no sandbox Flatpak do novo cliente, verificando os caminhos concedidos pelo seletor. Reabrir após interrupção nos pontos de publicação e conferir os hashes da origem e o estado do destino. As falhas injetadas já exercitam a recuperação do processo. |
+| Desktop CI em `c9ae1a7` | Windows Server 2025 x64 passou com 26 testes Rust e dez cenários WebView2, incluindo `nativeImport` e `nativeReopen`. Ubuntu 24.04 x64 passou pelo build Vite, pelas verificações estáticas e pela preparação do WebKitGTK. O Clippy interrompeu o job com `needless_bool` no ramo Linux de `profile/import.rs`. Logs em `ci-run-46535553147/`. [Matriz](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46535553147) |
+| Validações locais após a primeira matriz | `1f490cc` acrescentou o teste ignorado por padrão `native_vault_import` para runners descartáveis. No sandbox Windows, o cofre retornou indisponível para as duas credenciais fictícias e o teste do estado pendente passou. A correção `6321cd4` simplificou a expressão de links por plataforma e passou no Rustfmt e nos 26 testes Windows. Logs `native-vault-sandbox-windows-pending.log` e `ci-fix-windows-local.log`. |
+| Desktop CI em `6321cd4`, Windows Server 2025 x64 | Job aprovado em 4 min 55 s. Passaram os 26 testes Nextest e os dez cenários WebView2. O teste separado escreveu as duas credenciais fictícias no Credential Manager, confirmou as referências e os valores por releitura e removeu as entradas. [Job Windows](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46536514154/job/142263755043) |
+| Desktop CI em `6321cd4`, Ubuntu 24.04 x64 | Job aprovado em 5 min 02 s. Passaram os 29 testes Nextest, os dez cenários WebKitGTK e os dois cenários do Secret Service. O teste confirmou a escrita, a releitura e a remoção das entradas com GNOME Keyring e o estado pendente com barramento indisponível. As verificações estáticas, a mutação Unix e as auditorias de dependências passaram. LLVM-COV registrou 85,03% das linhas e 78,63% das regiões instrumentadas no núcleo Rust. [Job Ubuntu](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46536514154/job/142263754649) |
 
-O Desktop CI usa Xvfb e D-Bus no Ubuntu. O smoke importa pela origem padrão e injeta o caminho do executável. O host local segue sem WSL. As receitas Flatpak existentes empacotam o cliente C#/Avalonia. [Workflow](../.github/workflows/desktop-ci.yml) · [Pendências](KNOWN_ISSUES.md)
+Os logs da matriz aprovada estão em `ci-run-46536514154/`. O smoke confirmou importação, edição sob filtro, reabertura, hashes da origem e recusa de IPC. A publicação e a recuperação após saída do processo foram exercitadas pelos testes nativos em Windows e Ubuntu. A consulta remota após a matriz registrou `main` em `f24058f`. [Matriz aprovada](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46536514154)
+
+| Validação pendente | Ambiente e condição de aceite |
+| --- | --- |
+| Seletores reais | Em sessões gráficas descartáveis de Windows e Linux, cancelar e confirmar a escolha da pasta de origem e de um executável inerte. Conferir a revisão da biblioteca e os hashes da origem. |
+| Flatpak | Executar o fluxo no sandbox Flatpak do novo cliente. Conferir o acesso aos caminhos concedidos pelos seletores e o comportamento do Secret Service segundo as permissões efetivas. As receitas disponíveis empacotam o cliente C#/Avalonia. |
+| Durabilidade | Em ambientes descartáveis com os sistemas de arquivos de destino, interromper a execução nos pontos de publicação e verificar hashes e estado após reinício. As falhas injetadas cobrem a recuperação do processo. |
+
+O Desktop CI usa Xvfb e D-Bus no Ubuntu. O smoke importa pela origem padrão e injeta o caminho do executável. O host local segue sem WSL. A descoberta de jogos aguarda o aceite desta entrega e nova autorização. [Procedimento de aceite](TESTING.md#aceite-da-importação-de-perfil-e-da-edição-da-biblioteca) · [Pendências](KNOWN_ISSUES.md)
 
 ## Navegação
 
@@ -208,7 +217,7 @@ Em 30/11/2026, o gate de nível 3 caracterizou 16 cenários na DLL Release de re
 | Marco | Estado |
 | --- | --- |
 | M1 | ✅ Concluído. Matriz Windows e Linux x64 aprovada no GitHub Actions. |
-| M2 | 🟡 **Importar o perfil e editar a biblioteca (F01, F05, F08)** implementada. Retomar as verificações pendentes da entrega corrente quando o ambiente estiver disponível. |
+| M2 | 🟡 **Importar o perfil e editar a biblioteca (F01, F05, F08)** passou no Desktop CI. Retomar a validação de seletores, Flatpak e durabilidade quando os ambientes estiverem disponíveis. |
 | M3 | ⛔ Aguarda a aceitação das entregas técnicas de M2. |
 | M4, M5, M6, M7, M8 | ⚪ Pendentes. |
 
