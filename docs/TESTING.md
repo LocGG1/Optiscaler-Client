@@ -95,6 +95,14 @@ Os jobs reutilizam os pacotes npm pela chave do lockfile e o cache Rust por imag
 
 Para aceitar o M1 em Linux, registre o link da execução e o SHA testado. Confirme o build nativo, as oito aberturas WebKitGTK com IPC autorizado e negado, a recusa de leitura, os hashes preservados, os testes Unix de link simbólico e FIFO e a detecção da troca de `|` por `&` nas flags de abertura. O CI usa fixtures sintéticas e exibe os resultados nos logs dos jobs.
 
+### Aceite da importação de perfil e da edição da biblioteca
+
+Registre o SHA e os jobs da matriz Desktop CI. Confira os dez cenários de WebView por plataforma, incluindo importação, edição sob busca e favoritos, reabertura, preservação da origem e recusa real de IPC. Confira também o teste `native_vault_import`. O Windows exercita o Credential Manager do runner. O Ubuntu inicia um Secret Service em uma sessão D-Bus isolada e repete a importação com um endereço de barramento inexistente. O teste usa credenciais fictícias, confere o estado no perfil e, com o cofre disponível, relê e exclui as entradas de teste.
+
+Execute os seletores em uma sessão gráfica descartável de cada plataforma. Inicie o cliente sem argumentos, escolha uma pasta de origem fictícia diferente da localização padrão e cancele o primeiro diálogo. Confirme que a importação continua disponível. Abra o diálogo novamente, escolha a pasta e compare contagens, referências e hashes da origem. Com a busca ou os favoritos ativos, cancele a escolha de um executável inerte, confira que a revisão da biblioteca permaneceu igual e repita escolhendo o arquivo. Verifique a coleção integral depois de limpar o filtro e reabrir o cliente.
+
+Em Linux, repita com o cliente Rust em Flatpak e confira se os caminhos concedidos pelos diálogos permitem a leitura e a reabertura, incluindo acesso ao Secret Service conforme as permissões efetivas. Para a prova de durabilidade, use uma VM descartável com o sistema de arquivos de destino. Interrompa a execução nos pontos de publicação, reinicie e verifique os hashes da origem e o estado publicado conforme o ponto interrompido. Registre o sistema de arquivos, a modalidade de interrupção e o resultado de cada reabertura. [Critérios e checkpoint](PROJECT_STATE.md#entrega-2--importar-o-perfil-e-editar-a-biblioteca)
+
 ## Adoção futura
 
 | Ferramenta | Quando adotar |

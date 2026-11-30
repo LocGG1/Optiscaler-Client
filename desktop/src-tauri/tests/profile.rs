@@ -34,6 +34,96 @@ impl Fixture {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+#[test]
+#[ignore = "requires an isolated operating-system credential store"]
+fn native_vault_import() {
+    const KEY: &str = "m2-vault-fixture-grid";
+    const USER: &str = "m2-vault-fixture-user";
+    const PASSWORD: &str = "m2-vault-fixture-password";
+    let expected = std::env::var("OPTISCALER_TEST_VAULT_STATE").unwrap();
+    assert!(matches!(expected.as_str(), "available" | "pending"));
+
+    let fixture = Fixture::new();
+    let config = serde_json::json!({
+        "SteamGridDBApiKey": KEY,
+        "Network": { "ProxyUsername": USER, "ProxyPassword": PASSWORD }
+    });
+    let source_config = fixture.source.join("config.json");
+    let config = serde_json::to_vec(&config).unwrap();
+    fs::write(&source_config, &config).unwrap();
+    let snapshot = fixture.open().import(None).unwrap();
+    let read_native = |name| {
+        serde_json::from_slice::<serde_json::Value>(&fs::read(fixture.native.join(name)).unwrap())
+            .expect("invalid native credential document")
+    };
+    let published = read_native("credentials.json");
+    let intent = read_native("credential-intent.json");
+
+    let proxy = serde_json::to_vec(&(Some(USER), Some(PASSWORD))).unwrap();
+    let mut mismatched = Vec::new();
+    let mut cleanup_succeeded = true;
+    for (purpose, secret) in [
+        ("steamGridDb", KEY.as_bytes()),
+        ("proxyAuthentication", &proxy),
+    ] {
+        let entry = &published["entries"][purpose];
+        if expected == "available" {
+            let reference = intent["references"][purpose].as_str().unwrap();
+            let credential =
+                keyring::Entry::new("io.optiscaler.client.preview", reference).unwrap();
+            let matches = entry["state"] == "available"
+                && entry["reference"] == reference
+                && credential.get_secret().is_ok_and(|value| value == secret);
+            if !matches {
+                mismatched.push((purpose, entry["reason"] == "vaultUnavailable"));
+            }
+            cleanup_succeeded &= matches!(
+                credential.delete_credential(),
+                Ok(()) | Err(keyring::Error::NoEntry)
+            );
+        } else {
+            assert!(
+                entry["state"] == "pending"
+                    && entry["reason"] == "vaultUnavailable"
+                    && entry.get("reference").is_none(),
+                "unexpected pending entry for {purpose}"
+            );
+        }
+    }
+    assert!(
+        mismatched.is_empty(),
+        "credential readback mismatch (purpose, vault unavailable): {mismatched:?}"
+    );
+    assert!(cleanup_succeeded, "fixture credential cleanup failed");
+    assert_eq!(
+        snapshot.import_summary.pending_credentials,
+        if expected == "available" { 0 } else { 2 }
+    );
+    assert!(snapshot.import_summary.legacy_plaintext);
+    assert_eq!(snapshot.games.len(), 6);
+    assert_eq!(
+        fixture.open().snapshot().unwrap().unwrap().revision,
+        snapshot.revision
+    );
+    assert!(fs::read(&source_config).unwrap() == config);
+
+    for file in fs::read_dir(&fixture.native).unwrap() {
+        let file = file.unwrap();
+        if file.file_type().unwrap().is_file() {
+            let bytes = fs::read(file.path()).unwrap();
+            for input in [KEY, USER, PASSWORD] {
+                assert!(
+                    !bytes
+                        .windows(input.len())
+                        .any(|window| window == input.as_bytes()),
+                    "fixture credential found in native profile"
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn import_keeps_historical_bytes_and_native_keys_across_reopening() {
     let fixture = Fixture::new();
