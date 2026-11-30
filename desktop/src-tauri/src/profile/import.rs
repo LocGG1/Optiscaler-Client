@@ -1403,17 +1403,14 @@ fn metadata(path: &Path) -> Result<Option<Metadata>, ProfileError> {
 }
 
 fn is_link(metadata: &Metadata) -> bool {
-    if metadata.file_type().is_symlink() {
-        return true;
-    }
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;
         const REPARSE_POINT: u32 = 0x0400;
-        metadata.file_attributes() & REPARSE_POINT != 0
+        metadata.is_symlink() || metadata.file_attributes() & REPARSE_POINT != 0
     }
     #[cfg(not(windows))]
-    false
+    metadata.is_symlink()
 }
 
 fn io_error(error: std::io::Error) -> ProfileError {
