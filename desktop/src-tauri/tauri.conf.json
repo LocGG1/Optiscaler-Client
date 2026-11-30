@@ -1,0 +1,33 @@
+{
+  "productName": "OptiScaler Client",
+  "version": "0.1.0",
+  "identifier": "io.optiscaler.client.preview",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "OptiScaler Client",
+        "width": 960,
+        "height": 640,
+        "devtools": false,
+        "backgroundColor": "#13131f",
+        "create": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "devCsp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; connect-src ipc: http://ipc.localhost ws://localhost:1420; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+      "capabilities": ["library-main"]
+    }
+  },
+  "bundle": {
+    "active": false,
+    "icon": ["../../assets/icon.ico", "../../assets/icon.png"]
+  }
+}

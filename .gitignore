@@ -64,6 +64,12 @@ update.sh
 
 # User-specific project settings
 *.csproj.user
+.env
+.env.local
+.env.*.local
+/.agents/
+/.codex/
+/.serena/
 
 # IDE specific files
 .vs/

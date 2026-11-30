@@ -1,0 +1,419 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Net;
+using System.Net.Http;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Threading;
+using System.Threading.Tasks;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Interactivity;
+using Avalonia.Platform.Storage;
+using Avalonia.Threading;
+using OptiscalerClient;
+using OptiscalerClient.Models;
+using OptiscalerClient.Services;
+using OptiscalerClient.Views;
+
+internal static class LibraryCases
+{
+    private const BindingFlags Private = BindingFlags.Instance | BindingFlags.NonPublic;
+    private static readonly byte[] PixelPng = Convert.FromBase64String(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jGVkAAAAASUVORK5CYII=");
+
+    public static void Run(string root)
+    {
+        Check(OperatingSystem.IsWindows() && Thread.CurrentThread.GetApartmentState() == ApartmentState.STA,
+            "library suite requires a Windows STA test process");
+
+        var profile = Path.GetFullPath(AppPaths.GetAppDataRoot());
+        Check(profile == Path.Combine(root, "profile"), "profile must be inside the disposable root");
+
+        var program = typeof(App).Assembly.GetType("OptiscalerClient.Program", throwOnError: true)!;
+        var builder = (AppBuilder)program.GetMethod("BuildAvaloniaApp")!.Invoke(null, new object[] { true, 0 })!;
+        builder.SetupWithoutStarting();
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        Exception? failureOnUi = null;
+        bool completed = false;
+        Dispatcher.UIThread.Post(async () =>
+        {
+            try
+            {
+                using var transport = new OfflineTransport();
+                using var http = new HttpClient(transport);
+                var suite = new Suite(root, profile, http);
+                await Timed("LIB-01", suite.FavoriteWithSearch);
+                await Timed("LIB-02", suite.RescanWithSearch);
+                await Timed("LIB-03", suite.RescanMetadata);
+                await Timed("LIB-06", suite.RescanWithFavoritesOnly);
+                Check(transport.RequestCount == 0, "local images and sentinels bypassed HTTP during rescan");
+                await Timed("LIB-04", suite.AddWithSearch);
+                var mockedAddRequests = transport.RequestCount;
+                Check(mockedAddRequests == 3, "manual addition attempted exactly three simulated HTTP requests");
+                await Timed("LIB-05", suite.RemoveWithSearch);
+                Check(transport.RequestCount == mockedAddRequests, "removal did not attempt HTTP requests");
+                Console.WriteLine($"LIB transport scan=0 add={mockedAddRequests} remove=0 real-network=0");
+                completed = true;
+            }
+            catch (Exception ex) { failureOnUi = ex; }
+            finally { deadline.Cancel(); }
+        });
+        Dispatcher.UIThread.MainLoop(deadline.Token);
+        if (failureOnUi != null) throw failureOnUi;
+        Check(completed, "library suite timeout");
+    }
+
+    private static async Task Timed(string id, Func<Task> action)
+    {
+        var time = Stopwatch.StartNew();
+        await action();
+        Console.WriteLine($"{id} PASS {time.Elapsed.TotalMilliseconds:F0} ms");
+    }
+
+    private sealed class Suite(string root, string profile, HttpClient http)
+    {
+        private readonly GamePersistenceService _persistence = new();
+        private readonly string _libraryPath = Path.Combine(profile, "games.json");
+
+        public Task FavoriteWithSearch()
+        {
+            var keep = SeedGame("LIB01", "Keep favorite", "Manual_keep", GamePlatform.Manual, 0);
+            var other = SeedGame("LIB01", "Other favorite", "Manual_other", GamePlatform.Manual, 1);
+            using var view = Open([keep, other], "Keep", favorites: true);
+            AssertRows(Visible(view.Window), "initial favorites view", "Manual_keep");
+            Call(view.Window, "BtnToggleFavorite_Click", new Button { DataContext = Visible(view.Window).Single() },
+                new RoutedEventArgs(Button.ClickEvent));
+            AssertRows(Visible(view.Window), "favorite deactivated in visible view");
+            var saved = _persistence.LoadGames();
+            AssertRows(saved, "favorite change persists the full library", "Manual_keep", "Manual_other");
+            Check(!saved[0].IsFavorite && saved[1].IsFavorite, "only the chosen favorite changed");
+            AssertRows(Reload(), "fresh window with filters cleared", "Manual_keep", "Manual_other");
+            Console.WriteLine("LIB-01 view=empty persisted=Manual_keep:false,Manual_other:true");
+            return Task.CompletedTask;
+        }
+
+        public async Task RescanWithSearch()
+        {
+            var keep = SeedGame("LIB02", "Keep manual", "Manual_keep", GamePlatform.Manual, 0);
+            var other = SeedGame("LIB02", "Other manual", "Manual_other", GamePlatform.Manual, 1);
+            var detectedKeep = SeedGame("LIB02", "Keep edited", "KeepDetected", GamePlatform.Custom, 2);
+            var detectedOther = SeedGame("LIB02", "Other edited", "OtherDetected", GamePlatform.Custom, 3);
+            SeedMissingImage(detectedOther.AppId);
+            var games = new[] { keep, other, detectedKeep, detectedOther };
+            var initialDisk = FileHashes(games);
+            using var view = Open(games, "Keep", discovery: Path.Combine(root, "LIB02", "discovery"));
+            AssertRows(Visible(view.Window), "initial scan view", "Manual_keep", "KeepDetected");
+
+            await Scan(view.Window);
+            AssertRows(_persistence.LoadGames(), "scan persists only the visible games", "Manual_keep", "KeepDetected");
+            AssertRows(All(view.Window), "rescan rebuilds discovered games but loses filtered manual",
+                "Manual_keep", "KeepDetected", "OtherDetected");
+            Search(view.Window, "");
+            AssertRows(Visible(view.Window), "clearing search can reveal the other detected game only",
+                "Manual_keep", "KeepDetected", "OtherDetected");
+            Check(Visible(view.Window).Last().Name == "OtherDetected" && Visible(view.Window).Last().CoverImageUrl == null,
+                "filtered detected game was found again without its edited name and cover");
+            Search(view.Window, "Keep");
+            await Scan(view.Window);
+            AssertRows(_persistence.LoadGames(), "second scan under the same filter", "Manual_keep", "KeepDetected");
+            AssertRows(Reload(), "fresh load cannot find either omitted record", "Manual_keep", "KeepDetected");
+            Check(initialDisk.SequenceEqual(FileHashes(games)), "scan did not change game fixture bytes");
+            Console.WriteLine("LIB-02 before=4 filtered-save=2 clear-search=3 reload=2 repeated-save=2 fixture-hashes=unchanged");
+        }
+
+        public async Task RescanMetadata()
+        {
+            var manual = SeedGame("LIB03", "Manual edited", "Manual_control", GamePlatform.Manual, 0);
+            var detected = SeedGame("LIB03", "Detected edited", "MetadataDetected", GamePlatform.Custom, 1);
+            detected.IsHidden = true;
+            using var view = Open([manual, detected], "", discovery: Path.Combine(root, "LIB03", "discovery"));
+            AssertRows(Visible(view.Window), "normal view hides the marked game", "Manual_control");
+            Call(view.Window, "BtnEditMode_Click", null, new RoutedEventArgs(Button.ClickEvent));
+            AssertRows(Visible(view.Window), "organize mode includes the marked game", "Manual_control", "MetadataDetected");
+            await Scan(view.Window);
+
+            var saved = _persistence.LoadGames();
+            AssertRows(saved, "metadata rescan retains matched games", "Manual_control", "MetadataDetected");
+            AssertCustomization(saved[0], manual, "manual control");
+            var rescanned = saved[1];
+            Check(rescanned.Name == detected.Name && rescanned.CoverImageUrl == detected.CoverImageUrl &&
+                rescanned.IconImagePath == detected.IconImagePath, "name and existing local cover and icon preserved");
+            Check(!rescanned.IsFavorite && !rescanned.IsHidden && rescanned.DisplayOrder == 0 &&
+                rescanned.FrameGenerationSettings == null && rescanned.UpscalingQualitySettings == null &&
+                rescanned.OutputUpscalerSettings == null, "favorite, hidden flag, order and per-game overrides were lost");
+            var reloaded = Reload();
+            Check(reloaded[1].DisplayOrder == 1 && !reloaded[1].IsHidden && !reloaded[1].IsFavorite &&
+                reloaded[1].OutputUpscalerSettings == null, "fresh load normalizes order but does not recover preferences");
+            Console.WriteLine("LIB-03 detected name/local-cover/icon=retained favorite/hidden/order/FG/quality/backend=reset manual=retained persisted-order=0,0 reload-order=0,1");
+        }
+
+        public async Task RescanWithFavoritesOnly()
+        {
+            var manual = SeedGame("LIB06", "Unstarred manual", "Manual_unstarred", GamePlatform.Manual, 0);
+            manual.IsFavorite = false;
+            var detected = SeedGame("LIB06", "Starred detected", "StarredDetected", GamePlatform.Custom, 1);
+            using var view = Open([manual, detected], "", favorites: true, discovery: Path.Combine(root, "LIB06", "discovery"));
+            AssertRows(Visible(view.Window), "initial favorites-only scan view", "StarredDetected");
+            await Scan(view.Window);
+            AssertRows(Visible(view.Window), "no favorites left visible");
+            AssertRows(All(view.Window), "favorites-only scan retained just the rediscovered record in memory", "StarredDetected");
+            Check(!All(view.Window).Single().IsFavorite, "rediscovered favorite flag was lost");
+            Check(File.ReadAllText(_libraryPath).Trim() == "[]", "favorites-only scan overwrote the file with an empty list");
+            AssertRows(Reload(), "fresh unfiltered load after favorites-only scan");
+            Console.WriteLine("LIB-06 before=2 favorites-visible=1 persisted=[] clear-on-reload=0");
+        }
+
+        public async Task AddWithSearch()
+        {
+            var keep = SeedGame("LIB04", "Keep manual", "Manual_keep", GamePlatform.Manual, 0);
+            var other = SeedGame("LIB04", "Other manual", "Manual_other", GamePlatform.Manual, 1);
+            var added = SeedGame("LIB04", "unused", "Added", GamePlatform.Manual, 2);
+            var games = new[] { keep, other, added };
+            var initialDisk = FileHashes(games);
+            using var view = Open([keep, other], "Keep");
+            AssertRows(Visible(view.Window), "initial add view", "Manual_keep");
+
+            var selected = await view.Window.StorageProvider.TryGetFileFromPathAsync(new Uri(added.ExecutablePath));
+            Check(selected != null, "the local picker fixture exists");
+            using (selected!)
+            {
+                var picker = DispatchProxy.Create<IStorageProvider, FixturePicker>();
+                ((FixturePicker)picker).Selected = selected!;
+                Field(typeof(TopLevel), "_storageProvider").SetValue(view.Window, picker);
+                Check(ReferenceEquals(view.Window.StorageProvider, picker), "fixture picker installed");
+                Call(view.Window, "BtnAddManual_Click", null, new RoutedEventArgs(Button.ClickEvent));
+                await WaitUntil(() => _persistence.LoadGames().Any(g => g.ExecutablePath == added.ExecutablePath),
+                    "manual addition persisted");
+            }
+
+            var saved = _persistence.LoadGames();
+            var newGame = saved.Single(g => g.ExecutablePath == added.ExecutablePath);
+            Check(newGame.Platform == GamePlatform.Manual && newGame.AppId.StartsWith("Manual_", StringComparison.Ordinal),
+                "picked local file became a manual entry");
+            AssertRows(saved, "add replaces the full library with the old visible set plus the new game",
+                newGame.AppId, "Manual_keep");
+            AssertRows(Visible(view.Window), "nonmatching addition remains visible before the next filter application",
+                newGame.AppId, "Manual_keep");
+            Search(view.Window, "Keep");
+            AssertRows(Visible(view.Window), "search reapplication removes the nonmatching addition from view", "Manual_keep");
+            Search(view.Window, "");
+            AssertRows(Visible(view.Window), "clearing search does not recover the prior filtered record", newGame.AppId, "Manual_keep");
+            AssertRows(Reload(), "fresh load after addition", newGame.AppId, "Manual_keep");
+            Check(initialDisk.SequenceEqual(FileHashes(games)), "manual addition did not change game fixture bytes");
+            Console.WriteLine("LIB-04 prior-filtered-entry=lost in-memory-and-on-disk nonmatching-new-entry=shown-until-refiltered reload=2");
+        }
+
+        public async Task RemoveWithSearch()
+        {
+            var remove = SeedGame("LIB05", "Keep remove", "Manual_remove", GamePlatform.Manual, 0);
+            var keep = SeedGame("LIB05", "Keep control", "Manual_keep", GamePlatform.Manual, 1);
+            var other = SeedGame("LIB05", "Other filtered", "Manual_other", GamePlatform.Manual, 2);
+            var games = new[] { remove, keep, other };
+            var initialDisk = FileHashes(games);
+            using var view = Open(games, "Keep");
+            view.Window.Show();
+            var initialHash = Hash(_libraryPath);
+            AssertRows(Visible(view.Window), "initial remove view", "Manual_remove", "Manual_keep");
+            await ResolveRemoveDialog(view.Window, confirm: false);
+            Check(Hash(_libraryPath) == initialHash, "cancel leaves the serialized library byte-identical");
+            AssertRows(Visible(view.Window), "canceled removal", "Manual_remove", "Manual_keep");
+            await ResolveRemoveDialog(view.Window, confirm: true);
+            await WaitUntil(() => _persistence.LoadGames().Count == 1, "confirmed remove persisted");
+            AssertRows(Visible(view.Window), "confirmed removal visible state", "Manual_keep");
+            AssertRows(_persistence.LoadGames(), "confirmed remove drops unrelated invisible record from disk", "Manual_keep");
+            Search(view.Window, "");
+            AssertRows(Visible(view.Window), "clearing search resurrects removed entry in memory",
+                "Manual_remove", "Manual_keep", "Manual_other");
+            AssertRows(Reload(), "fresh load after removal", "Manual_keep");
+            Check(initialDisk.SequenceEqual(FileHashes(games)), "removal did not change game fixture bytes");
+            Console.WriteLine("LIB-05 cancel-library-hash=unchanged confirmed-save=1 clear-search=3 removed-entry=resurrected reload=1 fixture-hashes=unchanged");
+        }
+
+        private static async Task ResolveRemoveDialog(MainWindow window, bool confirm)
+        {
+            Call(window, "BtnRemoveGame_Click", new Button { DataContext = Visible(window).First() },
+                new RoutedEventArgs(Button.ClickEvent));
+            var dialog = window.OwnedWindows.OfType<ConfirmDialog>().Single();
+            var button = dialog.FindControl<Button>(confirm ? "BtnConfirm" : "BtnCancel")!;
+            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await WaitUntil(() => !dialog.IsVisible, "remove dialog closed");
+            await Dispatcher.UIThread.InvokeAsync(() => { }, DispatcherPriority.Background);
+        }
+
+        private WindowLease Open(Game[] games, string search, bool favorites = false, string? discovery = null)
+        {
+            _persistence.SaveGames(games);
+            return NewWindow(search, favorites, discovery);
+        }
+
+        private List<Game> Reload()
+        {
+            using var reopened = NewWindow("");
+            return All(reopened.Window).ToList();
+        }
+
+        private WindowLease NewWindow(string search, bool favorites = false, string? discovery = null)
+        {
+            var ctor = typeof(MainWindow).GetConstructor(Private, [typeof(IGpuDetectionService)])!;
+            var window = (MainWindow)ctor.Invoke([new NoGpu()]);
+            var loaded = typeof(MainWindow).GetMethod("MainWindow_Loaded", Private)!;
+            window.Loaded -= (EventHandler<RoutedEventArgs>)loaded.CreateDelegate(typeof(EventHandler<RoutedEventArgs>), window);
+
+            var config = Get<ComponentManagementService>(window, "_componentService").Config;
+            config.LastMigratedAppVersion = App.AppVersion;
+            config.ShowOnlyFavorites = favorites;
+            config.ShowOnlyInstalled = false;
+            config.HideGamesWithoutUpscaler = false;
+            config.ScanSources = new ScanSourcesConfig
+            {
+                ScanSteam = false, ScanHeroic = false, ScanEpic = false, ScanGOG = false,
+                ScanXbox = false, ScanEA = false, ScanUbisoft = false, ScanLutris = false,
+                CustomFolders = discovery == null ? [] : [discovery]
+            };
+            config.ScanDriveRoots = [];
+            var scanner = Get<GameScannerService>(window, "_scannerService");
+            Field(typeof(GameScannerService), "_battleNetScanner").SetValue(scanner, null);
+            Check(Field(typeof(GameScannerService), "_battleNetScanner").GetValue(scanner) == null,
+                "unconditionally scheduled Battle.net scanner disabled");
+            var metadata = Get<GameMetadataService>(window, "_metadataService");
+            Field(typeof(GameMetadataService), "_httpClient").SetValue(metadata, http);
+            Field(typeof(MainWindow), "_txtSearch").SetValue(window, window.FindControl<TextBox>("TxtSearch")!);
+            // Load the actual saved list while suppressing the unrelated background cover refresh.
+            Call(window, "LoadSavedGames", new CancellationToken(canceled: true));
+            Search(window, search);
+            return new WindowLease(window);
+        }
+
+        private Game SeedGame(string scenario, string name, string appId, GamePlatform platform, int order)
+        {
+            var dir = Path.Combine(root, scenario, platform == GamePlatform.Custom ? "discovery" : "manual", appId);
+            Directory.CreateDirectory(dir);
+            var executable = Path.Combine(dir, appId + ".exe");
+            File.WriteAllText(executable, "inert synthetic fixture " + appId);
+
+            var covers = Directory.CreateDirectory(Path.Combine(profile, "Covers")).FullName;
+            var icons = Directory.CreateDirectory(Path.Combine(profile, "Icons")).FullName;
+            var cover = Path.Combine(covers, scenario + "-" + appId + ".png");
+            var icon = Path.Combine(icons, scenario + "-" + appId + ".png");
+            File.WriteAllBytes(cover, PixelPng);
+            File.WriteAllBytes(icon, PixelPng);
+            return new Game
+            {
+                Name = name,
+                AppId = appId,
+                Platform = platform,
+                InstallPath = dir,
+                ExecutablePath = executable,
+                DisplayOrder = order,
+                IsFavorite = true,
+                CoverImageUrl = cover,
+                IconImagePath = icon,
+                FrameGenerationSettings = new GameFrameGenerationSettings { MultiFrameMode = MultiFrameGenerationMode.X3 },
+                UpscalingQualitySettings = new GameUpscalingQualitySettings { Preset = UpscalingQualityPreset.Custom, CustomRatio = 1.73 },
+                OutputUpscalerSettings = new GameOutputUpscalerSettings { Backend = OutputUpscalerBackend.XeSS }
+            };
+        }
+
+        private void SeedMissingImage(string appId)
+        {
+            File.WriteAllBytes(Path.Combine(profile, "Covers", appId + ".nocover"), [3]);
+            File.WriteAllBytes(Path.Combine(profile, "Icons", appId + ".noicon"), []);
+        }
+    }
+
+    private static void AssertCustomization(Game actual, Game expected, string label)
+    {
+        Check(actual.Name == expected.Name && actual.CoverImageUrl == expected.CoverImageUrl &&
+            actual.IconImagePath == expected.IconImagePath && actual.IsFavorite == expected.IsFavorite &&
+            actual.IsHidden == expected.IsHidden && actual.DisplayOrder == expected.DisplayOrder &&
+            actual.FrameGenerationSettings?.MultiFrameMode == MultiFrameGenerationMode.X3 &&
+            actual.UpscalingQualitySettings?.CustomRatio == 1.73 && actual.OutputUpscalerSettings?.Backend == OutputUpscalerBackend.XeSS,
+            label + " retains its customization");
+    }
+
+    private static Task Scan(MainWindow window) =>
+        (Task)Call(window, "RunScanAsync", UpscalerFilterMode.ShowAll)!;
+
+    private static void Search(MainWindow window, string value)
+    {
+        var search = Get<TextBox>(window, "_txtSearch");
+        search.Text = value;
+        Call(window, "TxtSearch_TextChanged", search, null);
+    }
+
+    private static async Task WaitUntil(Func<bool> condition, string label)
+    {
+        var time = Stopwatch.StartNew();
+        while (!condition() && time.Elapsed < TimeSpan.FromSeconds(5))
+            await Task.Delay(10);
+        Check(condition(), label);
+    }
+
+    private static ObservableCollection<Game> Visible(MainWindow window) => Get<ObservableCollection<Game>>(window, "_games");
+    private static List<Game> All(MainWindow window) => Get<List<Game>>(window, "_allGames");
+    private static T Get<T>(MainWindow window, string name) => (T)Field(typeof(MainWindow), name).GetValue(window)!;
+    private static FieldInfo Field(Type type, string name) => type.GetField(name, Private) ?? throw new MissingFieldException(type.Name, name);
+    private static object? Call(MainWindow window, string name, params object?[] args) =>
+        (typeof(MainWindow).GetMethod(name, Private) ?? throw new MissingMethodException(name)).Invoke(window, args);
+
+    private static void AssertRows(IEnumerable<Game> games, string label, params string[] ids)
+    {
+        var actual = games.Select(game => game.AppId).ToArray();
+        Check(actual.SequenceEqual(ids), $"{label}: expected [{string.Join(",", ids)}], read [{string.Join(",", actual)}]");
+    }
+
+    private static string[] FileHashes(Game[] games) => games
+        .SelectMany(game => Directory.EnumerateFiles(game.InstallPath, "*", SearchOption.AllDirectories))
+        .OrderBy(path => path, StringComparer.Ordinal)
+        .Select(path => path + " " + Hash(path))
+        .ToArray();
+    private static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+    private static void Check(bool success, string label)
+    {
+        if (!success) throw new InvalidOperationException(label);
+    }
+
+    private sealed class WindowLease(MainWindow window) : IDisposable
+    {
+        public MainWindow Window { get; } = window;
+        public void Dispose() => Window.Close();
+    }
+
+    private sealed class OfflineTransport : HttpMessageHandler
+    {
+        private int _requestCount;
+        public int RequestCount => Volatile.Read(ref _requestCount);
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _requestCount);
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.NotFound));
+        }
+    }
+
+    private sealed class NoGpu : IGpuDetectionService
+    {
+        public GpuInfo[] DetectGPUs() => [];
+        public GpuInfo? GetPrimaryGPU() => null;
+        public GpuInfo? GetDiscreteGPU() => null;
+        public bool HasGPU(GpuVendor vendor) => false;
+        public string GetGPUDescription() => "Synthetic fixture";
+    }
+
+    public class FixturePicker : DispatchProxy
+    {
+        public IStorageFile? Selected { get; set; }
+
+        protected override object? Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == nameof(IStorageProvider.OpenFilePickerAsync)
+                ? Task.FromResult<IReadOnlyList<IStorageFile>>([Selected!])
+                : throw new NotSupportedException(targetMethod?.Name);
+    }
+}

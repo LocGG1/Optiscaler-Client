@@ -1,0 +1,119 @@
+using System.Diagnostics;
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.Json;
+using OptiscalerClient.Models;
+using OptiscalerClient.Services;
+
+internal static class Program
+{
+    private static string root = null!;
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        try
+        {
+            root = Path.GetFullPath(Environment.GetEnvironmentVariable("LEGACY_FIXTURE_ROOT")!);
+            Check(File.Exists(Path.Combine(root, ".legacy-fixture")), "fixture marker missing");
+            Check(Environment.GetEnvironmentVariable("OPTISCALER_CLIENT_APPDATA") == Path.Combine(root, "profile"), "profile outside fixture");
+            Check(Path.TrimEndingDirectorySeparator(Path.GetTempPath()) == Path.Combine(root, "temp"), "temp outside fixture");
+
+            switch (args[0])
+            {
+                case "install":
+                    InstallCases.Run(root);
+                    break;
+                case "library":
+                    LibraryCases.Run(root);
+                    break;
+                case "install-child":
+                    var installCase = CaseDirectory(args);
+                    var game = GameAt(Path.Combine(installCase, "game"));
+                    new GameInstallationService().InstallOptiScaler(game, Path.Combine(installCase, "cache"),
+                        overrideGameDir: game.InstallPath, optiscalerVersion: "fixture-1");
+                    break;
+                case "analyze-child":
+                    var analyzed = GameAt(Path.Combine(CaseDirectory(args), "game"));
+                    new GameAnalyzerService().AnalyzeGame(analyzed, forceRefresh: true);
+                    Console.WriteLine(JsonSerializer.Serialize(new { installed = analyzed.IsOptiscalerInstalled, version = analyzed.OptiscalerVersion }));
+                    break;
+                default:
+                    throw new ArgumentException("Unknown fixture mode");
+            }
+            return 0;
+        }
+        catch (Exception ex)
+        {
+            Console.Error.WriteLine(ex.ToString().Replace(root ?? "<fixture>", "<fixture>", StringComparison.OrdinalIgnoreCase));
+            return 1;
+        }
+    }
+
+    internal static Process StartChild(string mode, string id)
+    {
+        ValidateId(id);
+        var info = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            WorkingDirectory = root
+        };
+        info.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
+        info.ArgumentList.Add(mode);
+        info.ArgumentList.Add(id);
+        return Process.Start(info)!;
+    }
+
+    private static string CaseDirectory(string[] args)
+    {
+        Check(args.Length == 2, "child mode requires one case id");
+        ValidateId(args[1]);
+        return Path.Combine(root, args[1]);
+    }
+
+    private static void ValidateId(string id) => Check(id.Length == 3 && id[0] == 'I' &&
+        char.IsAsciiDigit(id[1]) && char.IsAsciiDigit(id[2]), "invalid fixture id");
+
+    internal static Game GameAt(string path) => new() { Name = "Fixture Game", InstallPath = path };
+
+    internal static string Put(string directory, string relative, string content)
+    {
+        var path = Path.Combine(directory, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, content);
+        return path;
+    }
+
+    internal static string Hash(string path) => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path)));
+
+    internal static SortedDictionary<string, string> Tree(string directory)
+    {
+        var snapshot = new SortedDictionary<string, string>(StringComparer.Ordinal);
+        if (!Directory.Exists(directory))
+            return snapshot;
+        foreach (var entry in Directory.EnumerateDirectories(directory, "*", SearchOption.AllDirectories))
+            snapshot.Add(Relative(directory, entry) + "/", "directory");
+        foreach (var entry in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+            snapshot.Add(Relative(directory, entry), Hash(entry));
+        return snapshot;
+    }
+
+    private static string Relative(string root, string path) => Path.GetRelativePath(root, path).Replace('\\', '/');
+
+    internal static void Check(bool condition, string failure)
+    {
+        if (!condition)
+            throw new InvalidOperationException(failure);
+    }
+
+    internal static void Equal<T>(T expected, T observed, string check) =>
+        Check(EqualityComparer<T>.Default.Equals(expected, observed), $"{check}: expected {expected}; observed {observed}");
+
+    internal static void EqualTree(SortedDictionary<string, string> expected, string directory, string check) =>
+        Equal(JsonSerializer.Serialize(expected), JsonSerializer.Serialize(Tree(directory)), check);
+
+    internal static void Evidence(string id, Stopwatch watch, object data) =>
+        Console.WriteLine($"{id} {watch.Elapsed.TotalMilliseconds:F0}ms {JsonSerializer.Serialize(data)}");
+}

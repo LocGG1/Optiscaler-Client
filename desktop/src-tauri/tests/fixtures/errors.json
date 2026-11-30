@@ -1,0 +1,10 @@
+[
+  { "code": "sourceRequired", "phase": "selectSource", "recoveryAction": "selectCopy" },
+  { "code": "invalidSource", "phase": "selectSource", "recoveryAction": "selectCopy" },
+  { "code": "notFound", "phase": "read", "recoveryAction": "retry" },
+  { "code": "accessDenied", "phase": "read", "recoveryAction": "checkAccess" },
+  { "code": "invalidJson", "phase": "decode", "recoveryAction": "selectCopy" },
+  { "code": "invalidRecord", "phase": "decode", "recoveryAction": "selectCopy" },
+  { "code": "tooLarge", "phase": "read", "recoveryAction": "selectCopy" },
+  { "code": "unavailable", "phase": "read", "recoveryAction": "retry" }
+]

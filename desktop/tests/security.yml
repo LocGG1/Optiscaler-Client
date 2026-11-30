@@ -1,0 +1,28 @@
+rules:
+  - id: optiscaler-historical-reader-write
+    languages: [rust]
+    severity: ERROR
+    message: The historical library reader must only open the selected copy for reading.
+    paths:
+      include:
+        - "**/src/historical.rs"
+        - "**/src/library.rs"
+    pattern-either:
+      - pattern: $OPTIONS.write(true)
+      - pattern: $OPTIONS.append(true)
+      - pattern: $OPTIONS.truncate(true)
+      - pattern: $OPTIONS.create(true)
+      - pattern: $OPTIONS.create_new(true)
+      - pattern: File::create(...)
+      - pattern: fs::write(...)
+      - pattern: fs::remove_file(...)
+      - pattern: fs::rename(...)
+  - id: optiscaler-library-raw-markup
+    languages: [typescript]
+    severity: ERROR
+    message: Historical values must render as text.
+    pattern-either:
+      - pattern: $ELEMENT.innerHTML = $HTML
+      - pattern: $ELEMENT.outerHTML = $HTML
+      - pattern: $ELEMENT.insertAdjacentHTML(...)
+      - pattern-regex: '\bdangerouslySetInnerHTML\s*='

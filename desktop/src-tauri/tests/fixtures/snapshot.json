@@ -1,0 +1,134 @@
+{
+  "revision": "5707c64ac86c0ef09e4941afd2a1e1072034b206be465419860189adcfb53768",
+  "games": [
+    {
+      "id": "steam-42",
+      "name": "Orbit Station",
+      "platform": "steam",
+      "legacyPlatform": 0,
+      "installPath": "C:\\Fixture\\Orbit",
+      "executablePath": "C:\\Fixture\\Orbit\\orbit.exe",
+      "coverImageUrl": "https://example.invalid/cover.png",
+      "iconImagePath": "C:\\Fixture\\icon.png",
+      "isHidden": false,
+      "isFavorite": false,
+      "displayOrder": 20,
+      "frameGenerationSettings": null,
+      "upscalingQualitySettings": null,
+      "outputUpscalerSettings": null,
+      "historicalOptiscalerInstalled": true
+    },
+    {
+      "id": "Manual_11111111-1111-4111-8111-111111111111",
+      "name": "Órbita Lunar",
+      "platform": "manual",
+      "legacyPlatform": 7,
+      "installPath": "/fixture/lunar",
+      "executablePath": "",
+      "coverImageUrl": null,
+      "iconImagePath": null,
+      "isHidden": false,
+      "isFavorite": true,
+      "displayOrder": 10,
+      "frameGenerationSettings": {
+        "route": 7,
+        "output": 0,
+        "multiFrameMode": 0,
+        "advancedMode": false,
+        "dynamicTargetFps": 72.0,
+        "appliedAtUtc": null,
+        "nvngxReplacement": 0,
+        "dlssEnablerVersion": null,
+        "streamlineVersion": null
+      },
+      "upscalingQualitySettings": {
+        "preset": 7,
+        "customRatio": 1.75,
+        "appliedAtUtc": null
+      },
+      "outputUpscalerSettings": {
+        "backend": 4,
+        "appliedAtUtc": null
+      },
+      "historicalOptiscalerInstalled": false
+    },
+    {
+      "id": "orbit-arcade",
+      "name": "Orbit Arcade",
+      "platform": "lutris",
+      "legacyPlatform": 7,
+      "installPath": "",
+      "executablePath": "",
+      "coverImageUrl": null,
+      "iconImagePath": null,
+      "isHidden": false,
+      "isFavorite": false,
+      "displayOrder": 10,
+      "frameGenerationSettings": null,
+      "upscalingQualitySettings": null,
+      "outputUpscalerSettings": null,
+      "historicalOptiscalerInstalled": false
+    },
+    {
+      "id": "hidden-orbit",
+      "name": "Orbit Hidden",
+      "platform": "custom",
+      "legacyPlatform": 9,
+      "installPath": "",
+      "executablePath": "",
+      "coverImageUrl": null,
+      "iconImagePath": null,
+      "isHidden": true,
+      "isFavorite": false,
+      "displayOrder": -1,
+      "frameGenerationSettings": null,
+      "upscalingQualitySettings": null,
+      "outputUpscalerSettings": null,
+      "historicalOptiscalerInstalled": false
+    },
+    {
+      "id": "next-platform",
+      "name": "<img src=x onerror=alert(1)>",
+      "platform": "unknown",
+      "legacyPlatform": 99,
+      "installPath": "",
+      "executablePath": "",
+      "coverImageUrl": null,
+      "iconImagePath": null,
+      "isHidden": false,
+      "isFavorite": false,
+      "displayOrder": 30,
+      "frameGenerationSettings": null,
+      "upscalingQualitySettings": null,
+      "outputUpscalerSettings": null,
+      "historicalOptiscalerInstalled": false
+    },
+    {
+      "id": "steam-42",
+      "name": "Orbit Annex",
+      "platform": "steam",
+      "legacyPlatform": 0,
+      "installPath": "",
+      "executablePath": "",
+      "coverImageUrl": null,
+      "iconImagePath": null,
+      "isHidden": false,
+      "isFavorite": false,
+      "displayOrder": 40,
+      "frameGenerationSettings": null,
+      "upscalingQualitySettings": null,
+      "outputUpscalerSettings": null,
+      "historicalOptiscalerInstalled": false
+    }
+  ],
+  "warnings": [
+    {
+      "code": "unknownPlatform",
+      "recordIndex": 4
+    },
+    {
+      "code": "duplicateId",
+      "recordIndex": 5
+    }
+  ]
+}

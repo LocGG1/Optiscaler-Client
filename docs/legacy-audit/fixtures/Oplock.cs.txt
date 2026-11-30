@@ -1,0 +1,71 @@
+using System.ComponentModel;
+using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
+
+internal sealed class Oplock : IDisposable
+{
+    private const uint GenericRead = 0x80000000;
+    private const uint ShareReadWriteDelete = 7;
+    private const uint OpenExisting = 3;
+    private const uint OverlappedFlag = 0x40000000;
+    private const uint RequestLevel1Oplock = 0x00090000;
+    private const int IoPending = 997;
+
+    private readonly EventWaitHandle broken = new(false, EventResetMode.ManualReset);
+    private readonly SafeFileHandle file;
+    private readonly IntPtr request;
+    private readonly bool pending;
+
+    public Oplock(string path)
+    {
+        file = CreateFileW(path, GenericRead, ShareReadWriteDelete, IntPtr.Zero, OpenExisting, OverlappedFlag, IntPtr.Zero);
+        if (file.IsInvalid)
+        {
+            var error = Marshal.GetLastWin32Error();
+            broken.Dispose();
+            file.Dispose();
+            throw new Win32Exception(error, "cannot open fixture for oplock");
+        }
+
+        request = Marshal.AllocHGlobal(Marshal.SizeOf<NativeRequest>());
+        Marshal.StructureToPtr(new NativeRequest { Event = broken.SafeWaitHandle.DangerousGetHandle() }, request, false);
+        var completed = DeviceIoControl(file, RequestLevel1Oplock, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, request);
+        var result = Marshal.GetLastWin32Error();
+        pending = !completed && result == IoPending;
+        if (!pending)
+        {
+            Dispose();
+            throw new Win32Exception(result, "filesystem did not grant the fixture oplock");
+        }
+    }
+
+    public bool WaitForBreak() => broken.WaitOne(TimeSpan.FromSeconds(10));
+
+    public void Dispose()
+    {
+        file.Dispose();
+        if (pending)
+            broken.WaitOne();
+        Marshal.FreeHGlobal(request);
+        broken.Dispose();
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRequest
+    {
+        public IntPtr Internal;
+        public IntPtr InternalHigh;
+        public uint Offset;
+        public uint OffsetHigh;
+        public IntPtr Event;
+    }
+
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share,
+        IntPtr security, uint creation, uint flags, IntPtr template);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool DeviceIoControl(SafeFileHandle device, uint control, IntPtr input,
+        uint inputSize, IntPtr output, uint outputSize, IntPtr returned, IntPtr overlapped);
+}

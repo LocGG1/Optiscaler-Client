@@ -1,0 +1,244 @@
+name: Desktop CI
+
+on:
+  push:
+    branches: [migration-rust]
+    paths:
+      - 'desktop/**'
+      - '!desktop/**/*.md'
+      - 'scripts/**'
+      - 'assets/icon.ico'
+      - 'assets/icon.png'
+      - '.github/workflows/desktop-ci.yml'
+  pull_request:
+    branches: [migration-rust]
+    paths:
+      - 'desktop/**'
+      - '!desktop/**/*.md'
+      - 'scripts/**'
+      - 'assets/icon.ico'
+      - 'assets/icon.png'
+      - '.github/workflows/desktop-ci.yml'
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: desktop-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: '1.100.1'
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  desktop:
+    name: Desktop (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          # Linux also compares this change with its base for the diff gates.
+          fetch-depth: ${{ runner.os == 'Linux' && '0' || '1' }}
+
+      - name: Select comparison base
+        id: diff
+        if: runner.os == 'Linux'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          base="$PR_BASE"
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            base="$(git merge-base HEAD "refs/remotes/origin/$DEFAULT_BRANCH")"
+            # A canceled or failed push must remain in the next comparison.
+            if runs="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/runs" \
+              -f branch="$GITHUB_REF_NAME" -f event=push -f status=success -F per_page=50 \
+              --jq '.workflow_runs[] | select(.path == ".github/workflows/desktop-ci.yml") | .head_sha')"; then
+              while IFS= read -r candidate; do
+                if [[ -n "$candidate" && "$candidate" != "$GITHUB_SHA" ]] &&
+                  git merge-base --is-ancestor "$candidate" HEAD 2>/dev/null; then
+                  base="$candidate"
+                  break
+                fi
+              done <<< "$runs"
+            else
+              echo '::warning::Could not read successful CI runs. Comparing with the default branch.'
+            fi
+          fi
+          git merge-base --is-ancestor "$base" HEAD
+          echo "Comparison base: $base"
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          git diff --check "$base" HEAD >/dev/null || {
+            echo "::error::Whitespace check failed for the committed diff."
+            exit 1
+          }
+
+          if ! git diff --quiet "$base" HEAD -- .github/workflows/desktop-ci.yml \
+            desktop/src-tauri/Cargo.lock desktop/src-tauri/Cargo.toml desktop/src-tauri/deny.toml \
+            desktop/package-lock.json desktop/package.json; then
+            echo 'dependencies=true' >> "$GITHUB_OUTPUT"
+          fi
+          if ! git diff --quiet "$base" HEAD -- .github/workflows/desktop-ci.yml \
+            desktop/src-tauri/Cargo.lock desktop/src-tauri/Cargo.toml desktop/src-tauri/src \
+            desktop/src-tauri/tests; then
+            echo 'reader=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Scan incoming commits for secrets
+        if: runner.os == 'Linux'
+        env:
+          BASE: ${{ steps.diff.outputs.base }}
+        run: |
+          archive="$RUNNER_TEMP/gitleaks_8.30.1_linux_x64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz \
+            --output "$archive"
+          printf '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  %s\n' \
+            "$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "$RUNNER_TEMP/gitleaks" git --redact=100 --no-banner \
+            --log-opts="--diff-merges=first-parent $BASE..HEAD"
+
+      - name: Check shell script syntax
+        if: runner.os == 'Linux'
+        run: |
+          for script in scripts/*.sh; do
+            sh -n "$script"
+          done
+
+      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: desktop
+        run: npm ci --no-audit
+
+      - name: Check frontend lint and unit tests
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        run: |
+          npm run lint
+          npm test
+
+      - name: Build frontend assets
+        working-directory: desktop
+        run: npm run build
+
+      - name: Check new duplication
+        if: runner.os == 'Linux'
+        env:
+          JSCPD_BASELINE_REF: ${{ steps.diff.outputs.base }}
+        run: |
+          npm exec --yes --package=jscpd@5.4.3 -- sh scripts/check-duplication.sh \
+            desktop/src desktop/src-tauri/src desktop/src-tauri/tests desktop/tests scripts
+
+      - name: Check desktop security rules
+        if: runner.os == 'Linux'
+        run: |
+          python3 -m venv "$RUNNER_TEMP/semgrep"
+          "$RUNNER_TEMP/semgrep/bin/python" -m pip install --disable-pip-version-check semgrep==1.187.0
+          PATH="$RUNNER_TEMP/semgrep/bin:$PATH" sh scripts/check-security.sh \
+            desktop/tests/security.yml desktop/src desktop/src-tauri/src
+
+      - name: Install WebKitGTK and virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libssl-dev libdbus-1-dev dbus-x11 xvfb xauth
+          pkg-config --modversion webkit2gtk-4.1
+
+      - name: Install Rust toolchain
+        run: |
+          rustup toolchain install "$RUST_VERSION" --profile minimal --component clippy --component rustfmt
+          rustup default "$RUST_VERSION"
+
+      - uses: Swatinem/rust-cache@779680da715d629ac1d338a641029a2f4372abb5 # v2.8.2
+        with:
+          workspaces: desktop/src-tauri -> target
+          key: ${{ matrix.os }}
+          save-if: ${{ github.event_name == 'push' }}
+
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-nextest@0.9.152
+
+      - name: Check Rust formatting and lints
+        working-directory: desktop/src-tauri
+        run: |
+          cargo fmt --all --check
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --all-targets --features webview-smoke -- -D warnings
+
+      - name: Run native tests and build the smoke executable
+        working-directory: desktop/src-tauri
+        run: |
+          cargo nextest run --locked --features webview-smoke
+          cargo build --locked --features webview-smoke
+
+      - name: Exercise WebView2
+        if: runner.os == 'Windows'
+        working-directory: desktop
+        run: npm run test:webview
+
+      - name: Exercise WebKitGTK
+        if: runner.os == 'Linux'
+        working-directory: desktop
+        env:
+          WEBKIT_DISABLE_DMABUF_RENDERER: '1'
+        run: dbus-run-session -- xvfb-run --auto-servernum npm run test:webview
+
+      - name: Install coverage and mutation tools
+        if: steps.diff.outputs.reader == 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-llvm-cov@0.9.2,cargo-mutants@27.1.0
+
+      - name: Collect coverage of the reader
+        if: steps.diff.outputs.reader == 'true'
+        working-directory: desktop/src-tauri
+        run: |
+          rustup component add llvm-tools-preview
+          cargo llvm-cov nextest --locked --no-default-features
+
+      - name: Verify the Unix open flags mutation is caught
+        if: steps.diff.outputs.reader == 'true'
+        working-directory: desktop/src-tauri
+        run: |
+          output="$RUNNER_TEMP/reader-mutation"
+          mkdir -p "$output"
+          cargo mutants --no-default-features --cargo-arg=--locked --test-tool nextest \
+            --file src/historical.rs --re 'replace \| with & in open_regular' \
+            --output "$output" --caught
+          test "$(wc -l < "$output/mutants.out/caught.txt")" -eq 1
+
+      - name: Install Rust dependency audit tools
+        if: steps.diff.outputs.dependencies == 'true'
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2
+        with:
+          tool: cargo-audit@0.23.0,cargo-deny@0.22.2
+
+      - name: Check dependency policies and advisories
+        if: steps.diff.outputs.dependencies == 'true'
+        working-directory: desktop
+        run: |
+          npm audit
+          cargo audit --file src-tauri/Cargo.lock
+          cargo deny --locked --manifest-path src-tauri/Cargo.toml check

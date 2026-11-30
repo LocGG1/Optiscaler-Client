@@ -1,0 +1,326 @@
+using System.Diagnostics;
+using System.Text.Json;
+using OptiscalerClient.Models;
+using OptiscalerClient.Services;
+using static Program;
+
+internal static class InstallCases
+{
+    private const string Proxy = "dxgi.dll";
+    private const string Side = "fixture-side.bin";
+    private const string Extra = "fixture-created.bin";
+    private const string ManifestName = "optiscaler_manifest.json";
+    private static readonly GameInstallationService Installer = new();
+    private static readonly BackupStoreService Store = new();
+
+    public static void Run(string root)
+    {
+        InstallControl(root);
+        RollbackOnCopyError(root);
+        AbruptInterruption(root);
+        LegacyAnalysis(root, "I04", "in_progress", blockRestore: false);
+        LegacyAnalysis(root, "I05", "committed", blockRestore: false);
+        LegacyAnalysis(root, "I06", "in_progress", blockRestore: true);
+        ExternalPartialRestore(root);
+        LegacyFallback(root);
+        ForeignDirectories(root);
+        PartialSwap(root);
+    }
+
+    private static void InstallControl(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, original) = Setup(root, "I01");
+        Install(game, cache, "fixture-1");
+        Equal("committed", Store.LoadManifest(game.InstallPath)!.OperationStatus, "fresh commit");
+        Equal(Hash(Path.Combine(cache, "OptiScaler.dll")), Hash(Path.Combine(game.InstallPath, Proxy)), "installed bytes");
+        Check(game.IsOptiscalerInstalled, "fresh disk analysis should report install");
+        Equal(original[Proxy], Hash(Path.Combine(Store.GetFilesDir(game.InstallPath), Proxy)), "initial original backup");
+
+        var nextCache = Path.Combine(root, "I01", "next-cache");
+        Put(nextCache, "OptiScaler.dll", "replacement proxy v2");
+        Put(nextCache, "fixture-next.bin", "next channel only");
+        Install(game, nextCache, "fixture-2");
+        var manifest = Store.LoadManifest(game.InstallPath)!;
+        Equal("committed", manifest.OperationStatus, "update commit");
+        Equal("fixture-2", game.OptiscalerVersion, "updated analyzer version");
+        Equal(original[Proxy], Hash(Path.Combine(Store.GetFilesDir(game.InstallPath), Proxy)), "original backup survives update");
+        Check(!File.Exists(Path.Combine(game.InstallPath, Extra)), "previous channel residue");
+        var updated = Tree(game.InstallPath);
+        var result = Installer.UninstallOptiScaler(game);
+        EqualTree(original, game.InstallPath, "uninstall restores the full tree");
+        Check(!Directory.Exists(Store.GetBackupRoot(game.InstallPath)), "clean uninstall removes spent backup");
+        Check(!result.UsedLegacyFallback && result.RemainingSensitiveFiles.Count == 0 && !game.IsOptiscalerInstalled, "clean uninstall result/state");
+        Evidence("I01", watch, new { original, updated, restored = Tree(game.InstallPath), backupRemoved = true });
+    }
+
+    private static void RollbackOnCopyError(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, original) = Setup(root, "I02");
+        var blocked = Path.Combine(cache, Extra);
+        using (File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.None))
+            ExpectException(() => Install(game, cache, "fixture-1"), "fresh install copy failure", requireIo: true);
+        EqualTree(original, game.InstallPath, "failed fresh install restores game");
+        Check(!Directory.Exists(Store.GetBackupRoot(game.InstallPath)), "failed fresh install backup cleanup");
+
+        Install(game, cache, "fixture-1");
+        Put(game.InstallPath, "OptiScaler.ini", "[Fixture]\nManual=Keep\n");
+        var previous = Tree(game.InstallPath);
+        var previousStore = Tree(Store.GetBackupRoot(game.InstallPath));
+        var nextCache = Path.Combine(root, "I02", "next-cache");
+        Put(nextCache, "OptiScaler.dll", "replacement proxy v2");
+        var updateBlocked = Put(nextCache, "fixture-next.bin", "unreadable new file");
+        using (File.Open(updateBlocked, FileMode.Open, FileAccess.Read, FileShare.None))
+            ExpectException(() => Install(game, nextCache, "fixture-2"), "update copy failure", requireIo: true);
+        EqualTree(previous, game.InstallPath, "failed update restores previous game tree/INI");
+        EqualTree(previousStore, Store.GetBackupRoot(game.InstallPath), "failed update restores prior manifest and backups");
+        Evidence("I02", watch, new { copyError = "IOException", freshTreeRestored = true, priorTreeRestored = true, priorStoreRestored = true, previous });
+    }
+
+    private static void AbruptInterruption(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, original) = Setup(root, "I03");
+        var gameDir = game.InstallPath;
+        var modHash = Hash(Path.Combine(cache, "OptiScaler.dll"));
+        var manifestPath = Store.GetManifestPath(gameDir);
+        using (var gate = new Oplock(Path.Combine(cache, Extra)))
+        using (var child = StartChild("install-child", "I03"))
+        {
+            try
+            {
+                Check(gate.WaitForBreak(), "installer did not reach locked cache file");
+                Check(!child.HasExited, "installer exited before interruption");
+                Equal(modHash, Hash(Path.Combine(gameDir, Proxy)), "proxy overwritten before kill");
+                var manifest = Store.LoadManifest(gameDir)!;
+                Equal("in_progress", manifest.OperationStatus, "checkpoint before commit");
+                Equal(0, manifest.FilesOverwritten.Count + manifest.FilesCreated.Count, "persisted journal records at interruption");
+                Check(!File.Exists(Path.Combine(gameDir, Extra)), "gated file written before kill");
+                child.Kill();
+                Check(child.WaitForExit(10000) && child.ExitCode != 0, "forced process exit");
+            }
+            finally
+            {
+                if (!child.HasExited)
+                    child.Kill();
+            }
+        }
+
+        var interrupted = Tree(gameDir);
+        var interruptedStore = Tree(Store.GetBackupRoot(gameDir));
+        var journal = Path.Combine(Path.GetTempPath(), "OptiscalerClient", "install-transactions");
+        var stagedOriginal = Directory.EnumerateFiles(journal, Proxy, SearchOption.AllDirectories).Single();
+        Equal(original[Proxy], Hash(stagedOriginal), "interrupted journal retains original");
+        Equal(original[Proxy], Hash(Path.Combine(Store.GetFilesDir(gameDir), Proxy)), "interrupted external backup retains original");
+
+        var analysis = Analyze("I03");
+        EqualTree(interrupted, gameDir, "external-pending analysis leaves game as interrupted");
+        EqualTree(interruptedStore, Store.GetBackupRoot(gameDir), "external-pending analysis leaves backup as interrupted");
+        Equal("in_progress", Store.LoadManifest(gameDir)!.OperationStatus, "external manifest remains pending after analysis");
+        Check(!analysis.Installed, "inert partial payload is not reported installed");
+        var interruptedManifestHash = Hash(manifestPath);
+
+        Install(game, cache, "fixture-1-retry");
+        Equal(modHash, Hash(Path.Combine(Store.GetFilesDir(gameDir), Proxy)), "retry backs up the already-replaced proxy");
+        Installer.UninstallOptiScaler(game);
+        Equal(modHash, Hash(Path.Combine(gameDir, Proxy)), "uninstall after retry restores replacement instead of original");
+        Equal(original[Proxy], Hash(stagedOriginal), "abandoned journal still holds the original");
+        Evidence("I03", watch, new
+        {
+            checkpoint = "in_progress", records = 0, interrupted, interruptedManifestHash,
+            originalProxy = original[Proxy], installedAfterAnalysis = analysis.Installed,
+            retryUninstallProxy = Hash(Path.Combine(gameDir, Proxy)), abandonedJournal = Hash(stagedOriginal)
+        });
+    }
+
+    private static void LegacyAnalysis(string root, string id, string status, bool blockRestore)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, _, original) = Setup(root, id);
+        var dir = game.InstallPath;
+        var legacyBackup = Path.Combine(dir, "OptiScalerBackup");
+        File.Copy(Path.Combine(dir, Proxy), Put(legacyBackup, Proxy, ""), overwrite: true);
+        File.Copy(Path.Combine(dir, Side), Put(legacyBackup, Side, ""), overwrite: true);
+        var mod = Put(dir, Proxy, "replacement proxy v1");
+        var replacedSide = Put(dir, Side, "replacement side data");
+        var sideHash = Hash(replacedSide);
+        Put(dir, Extra, "created by installer");
+        var manifest = new InstallationManifest
+        {
+            ManifestVersion = 1, OperationStatus = status, InstalledGameDirectory = dir,
+            OptiscalerVersion = "fixture-legacy", InstalledFiles = [Proxy, Side, Extra], BackedUpFiles = [Proxy, Side],
+            ExpectedFinalMarkers = [Proxy]
+        };
+        Put(legacyBackup, ManifestName, JsonSerializer.Serialize(manifest));
+        var before = Tree(dir);
+        Analysis first;
+        using (blockRestore ? File.Open(replacedSide, FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+            first = Analyze(id);
+        var afterFirst = Tree(dir);
+
+        if (status == "committed")
+        {
+            Check(first.Installed && first.Version == "fixture-legacy", "committed legacy recognized");
+            EqualTree(before, dir, "committed legacy must not roll back");
+        }
+        else
+        {
+            Check(!first.Installed && !File.Exists(Path.Combine(dir, Extra)), "pending legacy should undo created file");
+            Equal(original[Proxy], Hash(mod), "pending legacy restores proxy");
+            Equal(blockRestore ? sideHash : original[Side], Hash(replacedSide), "first analysis side file");
+            Check(before.Where(e => e.Key.StartsWith("OptiScalerBackup/", StringComparison.Ordinal))
+                .SequenceEqual(afterFirst.Where(e => e.Key.StartsWith("OptiScalerBackup/", StringComparison.Ordinal))), "legacy backup preserved");
+            var second = Analyze(id);
+            Check(!second.Installed, "retry of pending legacy must not mark it installed");
+            Equal(original[Side], Hash(replacedSide), "legacy retry restores unblocked side file");
+            if (!blockRestore)
+                EqualTree(afterFirst, dir, "repeated recovery has the same final tree");
+        }
+        Evidence(id, watch, new { status, blockRestore, first.Installed, first.Version, afterFirst, afterRetry = Tree(dir) });
+    }
+
+    private static void ExternalPartialRestore(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, original) = Setup(root, "I07");
+        Install(game, cache, "fixture-1");
+        var dir = game.InstallPath;
+        var blocked = Path.Combine(dir, Side);
+        var modifiedHash = Hash(blocked);
+        Equal(original[Side], Hash(Path.Combine(Store.GetFilesDir(dir), Side)), "original available before partial failure");
+        GameInstallationService.UninstallResult first;
+        using (File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.Read))
+            first = Installer.UninstallOptiScaler(game);
+        Check(!first.UsedLegacyFallback && first.RemainingSensitiveFiles.Count == 0 && !game.IsOptiscalerInstalled, "uninstall returns normally and clears state after partial failure");
+        Equal(original[Proxy], Hash(Path.Combine(dir, Proxy)), "other original restored despite partial failure");
+        Equal(modifiedHash, Hash(blocked), "locked original not restored");
+        Equal(original["untouched.bin"], Hash(Path.Combine(dir, "untouched.bin")), "unrelated file");
+        Check(!Directory.Exists(Store.GetBackupRoot(dir)), "backup and manifest deleted despite partial failure");
+        var retry = Installer.UninstallOptiScaler(GameAt(dir));
+        Check(retry.UsedLegacyFallback, "retry has no manifest");
+        Equal(modifiedHash, Hash(blocked), "retry cannot recover discarded original");
+        Evidence("I07", watch, new { first, retry, originalSide = original[Side], finalTree = Tree(dir), backupRemoved = true });
+    }
+
+    private static void LegacyFallback(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, _, original) = Setup(root, "I08");
+        var dir = game.InstallPath;
+        var legacyBackup = Path.Combine(dir, "OptiScalerBackup");
+        var safePath = Put(dir, "restore-safe.bin", "replacement safe original");
+        var blocked = Put(dir, Side, "replacement side data");
+        var known = Path.Combine(dir, "nvapi64.dll");
+        var knownBackup = Put(legacyBackup, "nvapi64.dll", "original known-name DLL");
+        var knownOriginalHash = Hash(knownBackup);
+        var safeBackup = Put(legacyBackup, "restore-safe.bin", "original safe file");
+        var safeOriginalHash = Hash(safeBackup);
+        Put(legacyBackup, Side, "original side data");
+        var modifiedHash = Hash(blocked);
+        Check(!File.Exists(known), "known-name destination starts missing");
+        using var completed = new ManualResetEventSlim();
+        var events = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var changes = new FileSystemWatcher(dir, Path.GetFileName(known)) { NotifyFilter = NotifyFilters.FileName };
+        changes.Created += (_, _) => events.Enqueue("created");
+        changes.Deleted += (_, _) => { events.Enqueue("deleted"); completed.Set(); };
+        changes.Error += (_, _) => { events.Enqueue("watcher error"); completed.Set(); };
+        changes.EnableRaisingEvents = true;
+        GameInstallationService.UninstallResult result;
+        using (File.Open(blocked, FileMode.Open, FileAccess.Read, FileShare.Read))
+            result = Installer.UninstallOptiScaler(game);
+        Check(completed.Wait(5000) && events.SequenceEqual(new[] { "created", "deleted" }), "watcher missed ordered create/delete for restored known-name file");
+        Check(result.UsedLegacyFallback && result.RemainingSensitiveFiles.SequenceEqual(new[] { Proxy }), "legacy fallback reports unrelated preexisting proxy only");
+        Check(!Directory.Exists(legacyBackup) && !File.Exists(known), "legacy backup and restored known-name file removed");
+        Equal(safeOriginalHash, Hash(safePath), "unlocked original restored and retained");
+        Equal(modifiedHash, Hash(blocked), "blocked original not restored");
+        Equal(original["untouched.bin"], Hash(Path.Combine(dir, "untouched.bin")), "unrelated file");
+        Installer.UninstallOptiScaler(GameAt(dir));
+        Equal(modifiedHash, Hash(blocked), "legacy retry cannot recover discarded original");
+        Evidence("I08", watch, new { result, knownCreatedThenDeleted = true, knownOriginalHash, safeOriginalHash, originalSide = original[Side], finalTree = Tree(dir), backupRemoved = true });
+    }
+
+    private static void ForeignDirectories(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, original) = Setup(root, "I09");
+        var dir = game.InstallPath;
+        var names = new[] { "plugins/native.bin", "Licenses/native.txt", "other/native.txt" };
+        foreach (var name in names)
+            Put(dir, name, "unowned " + name);
+        var before = Tree(dir);
+        Install(game, cache, "fixture-1");
+        var manifest = Store.LoadManifest(dir)!;
+        Check(manifest.InstalledDirectories.Count == 0 && names.All(n => !manifest.InstalledFiles.Contains(n)), "foreign paths outside install records");
+        Installer.UninstallOptiScaler(game);
+        Check(!Directory.Exists(Path.Combine(dir, "plugins")) && !Directory.Exists(Path.Combine(dir, "Licenses")), "unowned directories removed by name");
+        Equal(before["other/native.txt"], Hash(Path.Combine(dir, "other/native.txt")), "different directory name retained");
+        Equal(original[Proxy], Hash(Path.Combine(dir, Proxy)), "original proxy preserved");
+        Evidence("I09", watch, new { before, after = Tree(dir), trackedDirectories = manifest.InstalledDirectories });
+    }
+
+    private static void PartialSwap(string root)
+    {
+        var watch = Stopwatch.StartNew();
+        var (game, cache, _) = Setup(root, "I10");
+        var dir = game.InstallPath;
+        var first = Put(dir, "amd_fidelityfx_upscaler_dx12.dll", "original swap first");
+        var second = Put(dir, "amd_fidelityfx_framegeneration_dx12.dll", "original swap second");
+        var originals = Tree(dir);
+        var source1 = Put(cache, "first.bin", "replacement swap first");
+        var source2 = Put(cache, "second.bin", "replacement swap second");
+        using (File.Open(source2, FileMode.Open, FileAccess.Read, FileShare.None))
+            ExpectException(() => Installer.SwapFsr4Dll(game, dir, [(first, source1), (second, source2)], "fixture-swap"), "second swap copy failure", requireIo: true);
+        Equal(Hash(source1), Hash(first), "first copied swap target left changed");
+        Equal(originals[Path.GetFileName(second)], Hash(second), "failing swap target remains original");
+        Check(Store.LoadManifest(dir) == null && !game.IsFsr4DllSwapped, "partial swap has no manifest and no installed flag");
+        var backups = Tree(Store.GetFilesDir(dir));
+        Equal(originals[Path.GetFileName(first)], backups[Path.GetFileName(first)], "first swap original available");
+        Equal(originals[Path.GetFileName(second)], backups[Path.GetFileName(second)], "second swap original available");
+        Evidence("I10", watch, new { manifest = "absent", before = originals, after = Tree(dir), backups });
+    }
+
+    private static void Install(Game game, string cache, string version) =>
+        Installer.InstallOptiScaler(game, cache, overrideGameDir: game.InstallPath, optiscalerVersion: version);
+
+    private static (Game Game, string Cache, SortedDictionary<string, string> Original) Setup(string root, string id)
+    {
+        var dir = Path.Combine(root, id, "game");
+        var cache = Path.Combine(root, id, "cache");
+        Put(dir, Proxy, "original proxy");
+        Put(dir, Side, "original side data");
+        Put(dir, "untouched.bin", "unrelated original");
+        Put(cache, "OptiScaler.dll", "replacement proxy v1");
+        Put(cache, Side, "replacement side data");
+        Put(cache, Extra, "created by installer");
+        return (GameAt(dir), cache, Tree(dir));
+    }
+
+    private static void ExpectException(Action operation, string context, bool requireIo)
+    {
+        try { operation(); }
+        catch (Exception ex)
+        {
+            Check(!requireIo || ex is IOException || ex.InnerException is IOException, $"{context}: unexpected {ex.GetType().Name}");
+            return;
+        }
+        throw new InvalidOperationException($"{context}: expected exception");
+    }
+
+    private sealed record Analysis(bool Installed, string? Version);
+
+    private static Analysis Analyze(string id)
+    {
+        using var child = StartChild("analyze-child", id);
+        var output = child.StandardOutput.ReadToEndAsync();
+        var error = child.StandardError.ReadToEndAsync();
+        if (!child.WaitForExit(10000))
+        {
+            child.Kill();
+            throw new TimeoutException("analysis child hung");
+        }
+        Check(child.ExitCode == 0, "analysis child failed: " + error.GetAwaiter().GetResult());
+        using var json = JsonDocument.Parse(output.GetAwaiter().GetResult());
+        return new Analysis(json.RootElement.GetProperty("installed").GetBoolean(), json.RootElement.GetProperty("version").GetString());
+    }
+}
