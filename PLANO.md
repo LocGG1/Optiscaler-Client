@@ -2,7 +2,7 @@
 
 > **Etapa atual — M1, validação multiplataforma.**
 >
-> A validação Linux x64 do M1 passou no commit `53bc480`. O smoke WebView2 do runner Windows revelou uma colisão de executáveis no Git Bash. A correção local aguarda revalidação no CI. Cada comando `Execute Mx` autoriza somente o marco indicado. [Estado e evidências](docs/PROJECT_STATE.md#linux) · [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035)
+> A validação Linux x64 do M1 passou também no commit `1edca5e`. No Windows, a leitura de controle do Node interrompeu a suíte antes da verificação de acesso negado por IPC. O cenário passou localmente com a verificação direta pelo cliente e aguarda confirmação no CI. Cada comando `Execute Mx` autoriza somente o marco indicado. [Estado e evidências](docs/PROJECT_STATE.md#windows-no-ci) · [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718)
 
 ## M1 — Primeira implementação em Rust 🟡
 Criar a base do novo aplicativo em Rust, Tauri 2, React e TypeScript e carregar a biblioteca de jogos sem modificar seus dados. **Validação Linux concluída. Revalidação do smoke Windows no CI pendente.**

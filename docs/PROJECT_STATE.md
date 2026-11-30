@@ -57,11 +57,17 @@ Em 30/11/2026, o push autorizado de `53bc480a9297273221729eb745a995e7dc684ee7` c
 | LLVM-COV e Cargo Mutants | 100% das linhas e funções e 95,63% das regiões no leitor instrumentado. Foi detectada a troca de `\|` por `&` nas flags de abertura. |
 | Gates estáticos e de dependências | ESLint, build Vite, cinco testes Node, formatação e Clippy passaram. Gitleaks, jscpd e Semgrep passaram sem achados. npm audit reportou 0 vulnerabilidades. Cargo Audit e Cargo Deny passaram, com o aviso de manutenção de `chrono` já registrado. |
 
+A execução de `1edca5e223eecb291c4866908da0dbc82a0e6c53` repetiu o build, os 12 testes Rust, os oito cenários WebKitGTK e os demais gates Linux em 5 min 56 s. LLVM-COV manteve 100% das linhas e funções no leitor, e Cargo Mutants detectou a troca de operador em 7 s. Os caches npm e Rust foram restaurados. [Segundo job Ubuntu](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718/job/142056217078)
+
 ### Windows no CI
 
 O job Windows Server 2025 x64 passou no build e nos 10 testes Rust. As seis primeiras aberturas WebView2 passaram. O Git Bash encontrou o `whoami.exe` do ambiente POSIX antes do utilitário Windows e o comando falhou ao processar `/user`, antes do cenário de acesso negado. A execução da matriz terminou com falha nesse passo. [Job Windows](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035/job/142047290426)
 
-A falha foi reproduzida localmente com a mesma precedência no `PATH`. A correção resolve `whoami.exe` e `icacls.exe` em `System32` e mantém a negativa de leitura por ACL real. No Git Bash local com Node 26.13.1, o gate de nível 2 executou ESLint, cinco testes Node e os oito cenários WebView2 em 10,37 s, incluindo acesso negado e a restauração da ACL. O envio da correção e a confirmação com Node 24 no GitHub Actions aguardam autorização para o novo commit.
+A falha foi reproduzida localmente com a mesma precedência no `PATH`. O commit `1edca5e` passou a resolver `whoami.exe` e `icacls.exe` em `System32`. No segundo job Windows, passaram o build, os 10 testes Rust e seis aberturas WebView2. Depois de aplicar a ACL da fixture, `fs.readFile` no Node retornou sucesso. A asserção do script encerrou a suíte antes da chamada real ao leitor por IPC. [Segundo job Windows](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718/job/142056217499)
+
+O ajuste local mantém a aplicação e a restauração da ACL e exige `accessDenied` na resposta do próprio cliente via IPC. A abertura de arquivos usada pelo Node no Windows inclui a flag de backup. A documentação do Win32 descreve como ela pode alterar a checagem para processos com privilégios de backup. A execução hospedada registrou o resultado da leitura, sem identificar os privilégios do processo. [libuv no Node 24.22.3](https://github.com/nodejs/node/blob/v24.22.3/deps/uv/src/win/fs.c) · [CreateFileW](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+
+O gate local de nível 2 passou com ESLint, cinco testes Node e oito aberturas WebView2 no Git Bash. Um controle negativo com uma fixture legível confirmou que o cliente falha no cenário `accessDenied` se o IPC não retornar o envelope esperado. A confirmação hospedada aguarda autorização para o novo commit.
 
 ## Navegação
 
@@ -168,7 +174,7 @@ Em 30/11/2026, o gate de nível 3 caracterizou 16 cenários na DLL Release de re
 
 Em 30/11/2026, `Execute M2` verificou o pré-requisito da segunda entrega. No Windows x64, `cargo nextest run --locked --offline --manifest-path src-tauri/Cargo.toml --features webview-smoke` passou com 10 testes em 3,97 s. O build de teste levou 11,59 s. A primeira execução de `npm.cmd run test:webview` excedeu o timeout de 30 s na abertura inicial dentro do sandbox. A repetição na sessão gráfica com autorização pontual passou nas oito aberturas em 7,92 s, incluindo IPC autorizado, recusa em janela sem grant e preservação da cópia. O host apresentou apenas o alvo Rust Windows MSVC e `wsl.exe --list --quiet` confirmou que o WSL não está instalado.
 
-Após autorização para o commit corretivo, confirme os oito cenários WebView2 no job Windows e o resultado da matriz. A execução de M2 depende de autorização para o marco. [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46475179035) · [Roteiro](ROADMAP.md#entregas-após-autorização)
+Após autorização para o novo commit, confirme os oito cenários WebView2, incluindo `accessDenied` via IPC, e o resultado da matriz. A execução de M2 depende de autorização para o marco. [Desktop CI](https://github.com/LocGG1/Optiscaler-Client/actions/runs/46477695718) · [Roteiro](ROADMAP.md#entregas-após-autorização)
 
 ### Pré-requisitos de M3
 

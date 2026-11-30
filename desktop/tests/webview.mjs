@@ -75,10 +75,8 @@ try {
   }
 
   await fs.writeFile(source, "[]");
-  await deniedRead(source, async () => {
-    await assert.rejects(fs.readFile(source), { code: /EACCES|EPERM/ });
-    await launch(source, "accessDenied");
-  });
+  // The native reader reports the IPC error using its own file-open flags.
+  await deniedRead(source, () => launch(source, "accessDenied"));
   assert.equal(hash(await fs.readFile(source)), hash("[]"));
 
   await launch(path.join(copy, "absent", "games.json"), "notFound");
